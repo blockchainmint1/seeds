@@ -36,6 +36,7 @@ import {
   withoutOwnOrders,
 } from "@/lib/market-order";
 import { missingLevels, ownBookMarkers, priceKey, rowsNeeded } from "@/lib/order-book-mine";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 function Sparkline({ points }: { points: number[] }) {
   if (points.length < 2) {
@@ -91,6 +92,7 @@ function MineTag() {
  * TEXITcoin chain (Omni #39); USDC/TXC crosses to an EVM chain.
  */
 export function TradeTerminal({ pairId }: { pairId: PairId }) {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const pair = getPair(pairId);
   const PAIR = pair.id;
   const { user } = useSession();

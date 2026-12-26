@@ -22,6 +22,6 @@ case "${1:-}" in
   subscribers)
     sql -c "insert into public.email_subscribers(email, name, source) values ('reader1@rehearsal.test','Reader One','admin'),('reader2@rehearsal.test','Reader Two','admin'),('reader3@rehearsal.test','Reader Three','admin')" ;;
   switch)
-    sql -c "select 'saved: ' || (public.set_launch_path('$(id admin)', '$2', '$3', 'Rehearsal: set from seed.sh.', false) is not null)" ;;
+    sql -c "select '$2 -> $3: ' || public.set_launch_path('$(id admin)', '$2', '$3', 'Rehearsal: set from seed.sh.', false)" ;;
   *) echo "usage: $0 <pins | reset <member numbers> | age-claims | subscribers | switch <path> <off|testers|open>>" >&2; exit 1 ;;
 esac

@@ -2,9 +2,11 @@ import { useState } from "react";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { tsdDirectOpenTo } from "@/lib/xchain/tsd-route";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 /** Explain a direct-route pause only while direct TSD swaps are closed. */
 export function TsdPauseDialog({ tester = false }: { tester?: boolean }) {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const [open, setOpen] = useState(true);
   if (tsdDirectOpenTo(tester)) return null;
 

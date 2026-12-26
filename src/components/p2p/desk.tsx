@@ -18,6 +18,7 @@ import { p2pErrorDetails, type P2pErrorAction, type P2pErrorDetails } from "@/li
 import { mirrorWording, p2pMirrorStage } from "@/lib/p2p-mirror";
 import { getMyPathAccess } from "@/lib/paths/paths.functions";
 import { P2pErrorAlert } from "@/components/p2p/P2pErrorAlert";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 function toastP2pError(error: unknown, action: P2pErrorAction): P2pErrorDetails {
   const details = p2pErrorDetails(error, action);
@@ -44,6 +45,7 @@ const P2P_POCKETS_QUERY = [...P2P_ME_QUERY, "pockets"] as const;
  * live pocket check for sell ads (slow chain reads), merged in when it arrives.
  */
 function useMirrorWording() {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const fetch = useServerFn(getMyPathAccess);
   const stage = p2pMirrorStage();
   const access = useQuery({ queryKey: ["path-access"], queryFn: () => fetch(), enabled: stage === "testers", staleTime: 60_000 });

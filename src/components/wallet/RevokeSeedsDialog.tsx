@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { getMyExtraPocketBalances } from "@/lib/pockets/pockets.functions";
 import { listCoins, revokeCheck } from "@/lib/pockets/hme-support";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 const amt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 8 });
 
@@ -20,6 +21,7 @@ const amt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 8 
  * explicit acknowledgement first.
  */
 export function RevokeSeedsDialog({ extraCoins, pending, onConfirm, keyAccount = false, viaLink = false }: { extraCoins: string[]; pending: boolean; onConfirm: () => void; keyAccount?: boolean; viaLink?: boolean }) {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const [open, setOpen] = useState(false);
   const [ack, setAck] = useState(false);
   const read = useServerFn(getMyExtraPocketBalances);

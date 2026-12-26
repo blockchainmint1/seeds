@@ -20,8 +20,10 @@ import { Link } from "@tanstack/react-router";
 import { swapPairForCoinSymbol } from "@/lib/account/swap-link";
 import { arrivingShown } from "@/lib/account/arriving";
 import { Arriving } from "@/components/account/Arriving";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 export function HmePocketBalances({ addresses, linkId }: { addresses: Record<string, string>; linkId: string }) {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const txcRead = useServerFn(getAddressStats);
   const tsdRead = useServerFn(getTsdBalance);
   const utxoRead = useServerFn(getUtxoBalances);

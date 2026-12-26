@@ -3,6 +3,7 @@
 - [x] Deploy rehearsed on a copy of the server stack (`scripts/rehearsal`): the server's migration runner applies 0284 to 0293 on PostgreSQL 17.6, and the version on main keeps working on the migrated database.
 - [x] Signed-in browser on that stack with a mail sink: PIN reset, late and refused mail answers, lost data API with and without the tab, an open page following a switch.
 - [x] Found in the browser and fixed: a future time gave no reason, an unknown-outcome email was counted as waiting on the PIN panel, and two tables were cut off by the dialog.
+- [x] SEEDS-016, found in the browser: an open page received a changed switch within seconds but kept its old notice until something else redrew it. Pages that read a switch now redraw on a change and keep what the member typed.
 - [ ] Before going live: the migration rehearsal on the server with real data, the owner's three decisions, and the steps in `docs/release/launch-runbook.md`.
 
 ## Eighth audit round on the launch branch (Dec 26)

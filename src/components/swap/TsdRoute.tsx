@@ -7,6 +7,7 @@ import { PROTOCOL_LABEL, SWAP_COINS, type SwapCoin } from "@/lib/xchain/assets";
 import { getTsdGasCheck, getTsdRouteQuote, startTsdSwap } from "@/lib/xchain/tsd-route.functions";
 import { routeBlocker, routeCoinProblem, routeSteps, SWAPPER_SHORT, tsdRouteStartPause, type RouteDirection } from "@/lib/xchain/tsd-route";
 import { swapLimitSentence } from "@/lib/xchain/send-rules";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 /** TSD sits in the same coin pickers as every other coin; these are the coins it can swap with. */
 export const TSD_BUY_COINS = SWAP_COINS.filter((c) => !routeCoinProblem("buy", c));
@@ -30,6 +31,7 @@ export function TsdRouteResult({ direction, coin, amount, q, signedIn, link, isA
   isAdmin: boolean;
   onStarted?: () => void;
 }) {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const qc = useQueryClient();
   const [agree, setAgree] = useState(false);
   const start = useServerFn(startTsdSwap);

@@ -17,6 +17,7 @@ import { SignInAgainButton } from "@/components/account/KeyWithdrawSteps";
 import { keyThing } from "@/lib/account/sign-in-kind";
 import { LinkOptions } from "./LinkOptions";
 import { SpendAccessBox } from "./SpendAccessBox";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 function LinkQr({ manifest, onCancel, updating }: { manifest: string; onCancel: () => void; updating?: boolean }) {
   const [copiedManifest, setCopiedManifest] = useState<string | null>(null);
@@ -65,6 +66,7 @@ function LinkQr({ manifest, onCancel, updating }: { manifest: string; onCancel: 
 }
 
 export function HmeWalletLinkCard({ showBalances = true, className = "border-y border-border py-7" }: { showBalances?: boolean; className?: string } = {}) {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const qc = useQueryClient();
   const fetchLink = useServerFn(getMyHmeLink);
   const start = useServerFn(startHmeLink);

@@ -11,6 +11,7 @@ import { SeedsWithdraw } from "@/components/account/SeedsWithdraw";
 import { withdrawCoin } from "@/lib/withdraw/catalog";
 import { useMyIdentity } from "@/components/account/use-identity";
 import { keyThing } from "@/lib/account/sign-in-kind";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 type Search = { coin?: string; network?: string };
 
@@ -154,6 +155,7 @@ function Withdraw() {
 }
 
 function Steps({ net, symbol, account }: { net: DepositNetwork; symbol: string; account: number }) {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const route = withdrawRoute(net);
   if (route === "seeds") return <Note tone="warn">Seeds sends {symbol} on {net.label} for you — this coin can't be sent from here.</Note>;
   if (route === "none") return <Note tone="warn">Seeds can't send {symbol} yet. Keep it where it is; nothing should be deposited on this network until sending is built.</Note>;

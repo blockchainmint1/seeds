@@ -52,6 +52,7 @@ import { quoteLifiPreview } from "@/lib/lifi/lifi.functions";
 import type { BridgePreview } from "@/lib/bridge";
 import { CircleTesterStart } from "@/components/swap/CircleTesterStart";
 import { getCircleStartStatus } from "@/lib/evm-bridge/evm-bridge.functions";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 type SwapSearch = { from?: string; to?: string; amount?: string; sw?: string };
 const sideOk = (v: unknown): v is string => v === "TSD" || v === "TXC" || v === "ISK" || v === "ZCU" || v === "HYPE" || v === "TON" || v === "USDT_TON" || (typeof v === "string" && (Boolean(sideFromTokenParam(v)) || Boolean(sideFor(v, "ethereum")) || Boolean(swapCoin(v as SwapCoinId)) || ECOSYSTEM_TOKENS.some((t) => t.symbol === v)));
@@ -200,6 +201,7 @@ function withMinimum(r: Result, allowUnknownDollarValue = false): Result {
 }
 
 function SwapPage() {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const loader = Route.useLoaderData();
   const fetchStatus = useServerFn(getSwapStatus);
   const { data: status } = useQuery({

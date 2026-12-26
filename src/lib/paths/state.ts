@@ -11,6 +11,26 @@ import { PATH_BY_KEY, type PathKey, type PathState } from "./registry";
 
 let snapshot: Partial<Record<PathKey, PathState>> = {};
 
+// Pages that draw from the snapshot (audit SEEDS-016). A component reads the switches while it
+// renders, and nothing tells React when they change, so a page left open kept its old notice
+// until something else redrew it. usePathStates (use-path-states.ts) subscribes a component
+// here; the root route calls announcePathStates after it has applied a change.
+const listeners = new Set<() => void>();
+let version = 0;
+let unannounced = false;
+export function subscribePathStates(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+export function pathStatesVersion(): number { return version; }
+/** Redraws every subscribed component if a gate answers differently since the last call. Never call it while rendering. */
+export function announcePathStates(): void {
+  if (!unannounced) return;
+  unannounced = false;
+  version++;
+  for (const fn of [...listeners]) fn();
+}
+
 export function applyPathStates(states: Partial<Record<string, string>> | null | undefined): void {
   const next: Partial<Record<PathKey, PathState>> = {};
   for (const [key, state] of Object.entries(states ?? {})) {
@@ -19,7 +39,10 @@ export function applyPathStates(states: Partial<Record<string, string>> | null |
     // A path that can't tell testers apart treats "testers" as off (see registry.testerStage).
     next[def.key] = state === "testers" && !def.testerStage ? "off" : state;
   }
+  const before = currentPathStates();
   snapshot = next;
+  const after = currentPathStates();
+  if ((Object.keys(after) as PathKey[]).some((k) => after[k] !== before[k])) unannounced = true;
 }
 
 /** Every path's current state, in registry order. */
@@ -29,11 +52,12 @@ export function currentPathStates(): Record<PathKey, PathState> {
 /** True when `states` would change what any gate answers now. Unknown keys and values are ignored, as applyPathStates ignores them. */
 export function pathStatesDiffer(states: Partial<Record<string, string>> | null | undefined): boolean {
   if (!states) return false;
-  const before = snapshot;
+  const before = snapshot, flag = unannounced;
   const now = currentPathStates();
   applyPathStates(states);
   const next = currentPathStates();
   snapshot = before;
+  unannounced = flag;
   return (Object.keys(now) as PathKey[]).some((k) => now[k] !== next[k]);
 }
 

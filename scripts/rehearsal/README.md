@@ -41,6 +41,7 @@ The exercises, in the order they were run for the launch release:
 | Data API lost after acceptance, same tab | `./seed.sh reset 5 6` then `node lost-data-api.mjs 5` | 2 accepted but not recorded; recorded from the receipts the tab kept |
 | The same, and the tab is closed | `./seed.sh reset 1 2`, `node lost-data-api.mjs 1 close-tab`, `node closed-tab.mjs`, `./seed.sh age-claims`, `node closed-tab.mjs aged` | nothing offered for 15 minutes; then both settled from the server log |
 | An open page follows a switch | `node open-page-switch.mjs` | the member's page learns the change within about 60 seconds with no reload, and at once on coming back to the tab |
+| What the member sees on that open page | `node open-page-recovery.mjs` | the notice on the BTC / TSD page changes in both directions with no reload, a failed refresh leaves the page as it was and the next one catches up, and typed input is kept |
 | The version on main, on the migrated database | `./seed.sh subscribers`, `./start-app.sh <checkout of main>`, `node old-version.mjs` | the old version sends an email, shows its sent list and saves a PIN |
 
 `./teardown.sh` stops everything and removes the containers.

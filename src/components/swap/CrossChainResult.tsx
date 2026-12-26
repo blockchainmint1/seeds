@@ -8,6 +8,7 @@ import { getSwapApproval, type getSwapQuotes, type getSwapSendContext, sendSwap 
 import { isOwnPocketDestination, sendBlocker, sendSource, TRACKER_NAME, trackerUrl, swapLimitSentence } from "@/lib/xchain/send-rules";
 import { CodeField } from "@/components/account/CodeField";
 import { proveTwoFactor } from "@/components/account/two-factor";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 const usd = (n: number | null | undefined) =>
   n == null || !Number.isFinite(n)
@@ -134,6 +135,7 @@ function SendPanel(props: {
   inputUsd: number | null;
   onSent: () => void;
 }) {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const qc = useQueryClient();
   const send = useServerFn(sendSwap);
   const checkApproval = useServerFn(getSwapApproval);

@@ -160,7 +160,7 @@ describe("launch paths: what a saved change does and when (SEEDS-016)", () => {
   test("an open page asks again on a timer and when the tab is shown, applies a change and reloads its forms", () => {
     expect(root).toMatch(/window\.setInterval\(\(\) => void check\(\), PATH_BROWSER_REFRESH_SECONDS \* 1_000\)/);
     expect(root).toContain('document.addEventListener("visibilitychange", onVisible)');
-    expect(root).toMatch(/if \(stopped \|\| !pathStatesDiffer\(states\)\) return;\s+applyPathStates\(states\);\s+await router\.invalidate\(\);/);
+    expect(root).toMatch(/if \(stopped \|\| !pathStatesDiffer\(states\)\) return;\s+applyPathStates\(states\);\s+announcePathStates\(\);\s+await router\.invalidate\(\);/);
     expect(page).toContain("router.invalidate()");
   });
   test("a page render never writes the server's copy, and a failed load keeps what the page had", () => {

@@ -1,6 +1,6 @@
 import { ReferralCapture } from "@/components/site/ReferralCapture";
 import { getPathStates } from "@/lib/paths/paths.functions";
-import { applyPathStates, pathStatesDiffer } from "@/lib/paths/state";
+import { announcePathStates, applyPathStates, pathStatesDiffer } from "@/lib/paths/state";
 import { PATH_BROWSER_REFRESH_SECONDS } from "@/lib/paths/registry";
 import { HonestMoneyScripts } from "@/components/site/HonestMoneyScripts";
 import { Toaster } from "@/components/ui/sonner";
@@ -177,6 +177,8 @@ function RootComponent() {
   // render must never write it. A failed load (null) keeps what the page already had.
   const loadedPaths = Route.useLoaderData()?.paths;
   if (typeof window !== "undefined" && loadedPaths) applyPathStates(loadedPaths);
+  // After this render: components that draw from the switches are drawn again if a load changed them.
+  useEffect(() => { announcePathStates(); });
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
 
@@ -190,6 +192,7 @@ function RootComponent() {
         const states = await getPathStates();
         if (stopped || !pathStatesDiffer(states)) return;
         applyPathStates(states);
+        announcePathStates();
         await router.invalidate();
       } catch { /* keep what the page has; the server decides every request anyway */ }
     };

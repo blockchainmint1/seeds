@@ -11,6 +11,7 @@ import { CoinNetworkPicker } from "@/components/account/CoinNetworkPicker";
 import { fmtCoin, usePocketBalances, usePocketLink } from "@/components/account/use-pocket";
 import { depositStates, findAsset, findNetwork, withdrawRoute } from "@/lib/account/deposit-options";
 import { getWithdrawals } from "@/lib/withdraw/withdraw.functions";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 type Search = { coin?: string; network?: string };
 
@@ -34,6 +35,7 @@ export const Route = createFileRoute("/_authenticated/account/balances/deposit")
 });
 
 function Deposit() {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const link = usePocketLink();

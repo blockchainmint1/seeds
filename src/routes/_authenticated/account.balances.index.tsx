@@ -24,6 +24,7 @@ import { swapPairForCoinSymbol, swapPairForToken, type SwapPair } from "@/lib/ac
 import { rowActions } from "@/lib/account/row-actions";
 
 import { nextBalanceSort, sortBalances, type BalanceSort, type BalanceSortColumn } from "@/lib/account/balance-sort";
+import { usePathStates } from "@/lib/paths/use-path-states";
 
 const PAGE = 25;
 const CHAIN_LABEL = { ethereum: "Ethereum", base: "Base" } as const;
@@ -46,6 +47,7 @@ export const Route = createFileRoute("/_authenticated/account/balances/")({
 });
 
 function SpotBalances() {
+  usePathStates(); // drawn again when a launch-path switch changes on an open page
   const { user } = useSession();
   const { prefs, setHideSpam, choose } = useTokenVisibility(user?.id);
   const [showHidden, setShowHidden] = useState(false);
