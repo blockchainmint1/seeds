@@ -11,6 +11,8 @@ await sink("/_reset", {});
 // Usage: node lost-data-api.mjs <member number> [close-tab]
 const who = `member${process.argv[2] ?? "5"}@rehearsal.test`;
 await sink("/_plan", { address: who, plan: "accept-then-cut-api" });
+// Everyone else in the same send is accepted only after the data API has gone.
+for (let n = 1; n <= 6; n++) if (`member${n}@rehearsal.test` !== who) await sink("/_plan", { address: `member${n}@rehearsal.test`, plan: "accept-once-api-is-cut" });
 await p.goto(G + "/admin/communication/email", { waitUntil: "networkidle" });
 await p.getByRole("button", { name: /Load the notice for this reset/ }).first().click();
 const send = p.getByRole("button", { name: /^Send to \d+/ });
@@ -18,9 +20,12 @@ await send.waitFor(); await p.waitForTimeout(1500);
 say("send button", await send.innerText());
 await send.click();
 await p.getByRole("button", { name: "Send now" }).click();
-await p.locator("[data-sonner-toast]").first().waitFor({ timeout: 90000 });
+const asked = Date.now();
+// A data API that refuses is reported in seconds. One that hangs on an open connection is
+// reported when the connection gives up, which took about two minutes in one run.
+await p.locator("[data-sonner-toast]").first().waitFor({ timeout: 330000 });
 await p.waitForTimeout(1500);
-say("result with the data API down", await toast());
+say("result with the data API down", `after ${Math.round((Date.now() - asked) / 1000)} s: ${await toast()}`);
 say("receipts kept in this tab", await p.evaluate(() => Object.keys(sessionStorage).filter((k) => /email|receipt|accept/i.test(k)).map((k) => `${k} (${sessionStorage.getItem(k).length} chars)`).join(", ") || "(none found)"));
 await p.screenshot({ path: `${S}/shots/d1-api-down.png` });
 if (process.argv[3] === "close-tab") {
