@@ -211,7 +211,7 @@ describe("recovery rules (SEEDS-017)", () => {
     for (const words of ["Mark the ${n} ticked as not sent", "Record the ${n} ticked as sent", "Seeds doesn't know whether"]) expect(list).toContain(words);
     const migration = readFileSync("drizzle/migrations/0288_prepare_email_campaign.sql", "utf8");
     expect(migration).toMatch(/REVOKE ALL ON FUNCTION public\.prepare_email_campaign\(jsonb, jsonb\) FROM PUBLIC, anon, authenticated;/);
-    expect(JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8")).entries.slice(-5).map((e: { tag: string }) => e.tag)).toEqual(["0288_prepare_email_campaign", "0289_email_claim_time", "0290_email_notice_owner", "0291_email_recovery_reviewed", "0292_email_outcome_unknown"]);
+    expect(JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8")).entries.filter((e: { idx: number }) => e.idx >= 288 && e.idx <= 292).map((e: { tag: string }) => e.tag)).toEqual(["0288_prepare_email_campaign", "0289_email_claim_time", "0290_email_notice_owner", "0291_email_recovery_reviewed", "0292_email_outcome_unknown"]);
     // The age of the send is no longer part of the rule anywhere.
     const from = server.indexOf("export async function recoverCampaign");
     const recover = server.slice(from, server.indexOf("\n}\n", from));

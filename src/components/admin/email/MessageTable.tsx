@@ -22,7 +22,7 @@ const statusTone = (m: Msg) => m.status === "sent" ? "text-primary" : m.status =
 
 export function MessageTable({ rows, showWhat }: { rows: Msg[]; showWhat: boolean }) {
   return (
-    <table className="w-full whitespace-nowrap text-sm">
+    <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-sm">
       <thead className="label-caps text-muted-foreground"><tr className="border-b border-border">{["To", ...(showWhat ? ["Email"] : []), "Subject", "Status", "When", "Clicks"].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}</tr></thead>
       <tbody>
         {rows.map((m) => (
@@ -40,6 +40,6 @@ export function MessageTable({ rows, showWhat }: { rows: Msg[]; showWhat: boolea
         ))}
         {!rows.length ? <tr><td colSpan={showWhat ? 6 : 5} className="px-3 py-6 text-muted-foreground">No emails here.</td></tr> : null}
       </tbody>
-    </table>
+    </table></div>
   );
 }

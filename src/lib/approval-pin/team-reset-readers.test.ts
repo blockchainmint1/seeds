@@ -74,7 +74,7 @@ describe("the PIN notice works from complete lists only (SEEDS-015)", () => {
     const n = await pinNoticeFor(BATCH);
     // Sent and waiting are left out; a failed line is offered again; another email's line doesn't count.
     same(counts(n), [30, 28, 0, 2, 0], "archive past the first page");
-    same(n.delivery, { sent: 1001, failed: 1, waiting: 1 }, "delivery counted from every line");
+    same(n.delivery, { sent: 1001, failed: 1, waiting: 1, unsettled: 0 }, "delivery counted from every line");
   `)));
   test("only the chosen reset's members: an earlier reset and other PIN holders are never recipients", () => ok(run(`
     wipe(5); db.tables.approval_pin_reset_members.push({ batch_id: OLD, user_id: "old-1" }); db.users["old-1"] = { email: "old-1@members.test" };

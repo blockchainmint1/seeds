@@ -987,9 +987,9 @@ export type Database = {
         Relationships: []
       }
       approval_pin_reset_batches: {
-        Row: { id: string; actor: string; reason: string; created_at: string }
-        Insert: { id?: string; actor: string; reason: string; created_at?: string }
-        Update: { id?: string; actor?: string; reason?: string; created_at?: string }
+        Row: { id: string; actor: string; reason: string; created_at: string; changed_before: string | null }
+        Insert: { id?: string; actor: string; reason: string; created_at?: string; changed_before?: string | null }
+        Update: { id?: string; actor?: string; reason?: string; created_at?: string; changed_before?: string | null }
         Relationships: []
       }
       approval_pin_reset_members: {
@@ -9689,7 +9689,7 @@ export type Database = {
         }[]
       }
       team_reset_approval_pins: {
-        Args: { _actor: string; _reason: string }
+        Args: { _actor: string; _reason: string; _changed_before: string }
         Returns: string
       }
       set_approval_pin: {

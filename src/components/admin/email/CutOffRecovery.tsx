@@ -39,7 +39,7 @@ export function CutOffRecovery({ rows, busy, onResolve, initialSelected = [] }: 
   return (
     <div className="space-y-3" data-testid="cut-off-recovery">
       <p>Seeds doesn't know whether {rows.length === 1 ? "this email" : `these ${rows.length} emails`} went out. Either the mail service gave no clear answer, or sending was cut off more than {INTERRUPTED_AFTER_MINUTES} minutes ago. Until you decide, {rows.length === 1 ? "this person is" : "these people are"} in no new email. Check with the mail service, tick the ones you have an answer for, then choose.</p>
-      <table className="w-full whitespace-nowrap text-sm">
+      <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-sm">
         <thead className="label-caps text-muted-foreground"><tr className="border-b border-border">{["", "To", "What happened", "Line reference", "Picked up"].map((h) => <th key={h} scope="col" className="px-2 py-1 text-left font-normal">{h}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
@@ -52,7 +52,7 @@ export function CutOffRecovery({ rows, busy, onResolve, initialSelected = [] }: 
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button type="button" className="underline underline-offset-2" disabled={busy} onClick={() => { setPicked(new Set(rows.map((r) => r.id))); setMatched(null); }}>Tick all</button>
         <button type="button" className="underline underline-offset-2" disabled={busy} onClick={() => { setPicked(new Set()); setMatched(null); }}>Untick all</button>

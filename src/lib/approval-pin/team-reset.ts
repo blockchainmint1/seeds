@@ -2,7 +2,7 @@
  * Team reset of Seeds PINs and the notice that goes with it (pure, tested; no I/O).
  *
  * After the Dec 2026 server move the stored PINs could no longer be checked, so the team wipes
- * them (database function team_reset_approval_pins, migration 0284) and tells the members that
+ * them (database function team_reset_approval_pins, migrations 0284 and 0293) and tells the members that
  * reset wiped to set a new one. The notice is sent from Admin → Communication → Email so the send
  * and every recipient are kept under Sent emails.
  */
@@ -67,13 +67,20 @@ export function notifiedMembers(messages: readonly { user_id: string | null; sta
   return new Set(messages.filter((m) => m.user_id && NOTIFIED_STATES.includes(m.status)).map((m) => m.user_id as string));
 }
 /** Delivery so far, counted from the stored message lines (not from the reset count). */
-export function deliveryCounts(messages: readonly { status: string }[]): { sent: number; failed: number; waiting: number } {
-  const n = (...states: string[]) => messages.filter((m) => states.includes(m.status)).length;
-  return { sent: n("sent"), failed: n("failed"), waiting: n("queued", "sending") };
+export type NoticeDelivery = {
+  sent: number; failed: number;
+  /** Saved and not handed to the mail service yet. */
+  waiting: number;
+  /** Handed over, or being handed over, with no stored answer: being sent now, or outcome not known. */
+  unsettled: number;
+};
+export function deliveryCounts(messages: readonly { status: string }[]): NoticeDelivery {
+  const n = (state: string) => messages.filter((m) => m.status === state).length;
+  return { sent: n("sent"), failed: n("failed"), waiting: n("queued"), unsettled: n("sending") };
 }
 const people = (n: number) => `${n} ${n === 1 ? "member" : "members"}`;
 /** The lines the admin panel shows for one reset: affected, who a send reaches, who is left out and why, and delivery. */
-export function noticeCountsText(r: { affected: number; toSend: number; alreadySet: number; alreadySent: number; noEmail: number; delivery: { sent: number; failed: number; waiting: number } }): { affected: string; toSend: string; left: string[]; delivery: string } {
+export function noticeCountsText(r: { affected: number; toSend: number; alreadySet: number; alreadySent: number; noEmail: number; delivery: NoticeDelivery }): { affected: string; toSend: string; left: string[]; delivery: string } {
   const left: string[] = [];
   if (r.alreadySet) left.push(`Left out: ${people(r.alreadySet)} already set a new PIN.`);
   if (r.alreadySent) left.push(`Left out: ${people(r.alreadySent)} already sent this notice, or waiting in a send.`);
@@ -83,8 +90,9 @@ export function noticeCountsText(r: { affected: number; toSend: number; alreadyS
     affected: `This reset wiped the PIN of ${people(r.affected)}.`,
     toSend: r.toSend ? `A send now would go to ${people(r.toSend)}.` : "Nobody is left to send to.",
     left,
-    delivery: d.sent || d.failed || d.waiting
-      ? `Emails so far: ${d.sent} sent, ${d.failed} failed, ${d.waiting} waiting. A failed one is offered again.`
+    delivery: d.sent || d.failed || d.waiting || d.unsettled
+      ? `Emails so far: ${d.sent} sent, ${d.failed} failed, ${d.waiting} waiting${d.unsettled ? `, ${d.unsettled} not settled` : ""}. A failed one is offered again.`
+        + (d.unsettled ? " One that is not settled is being sent now, or its outcome is not known: open the email under Sent emails. That member is in no new send until it is settled." : "")
       : "No notice has been sent for this reset yet.",
   };
 }
@@ -117,13 +125,68 @@ export const PIN_RESET_REASON_MIN = 10;
 export const PIN_RESET_REASON_MAX = 200;
 export const PIN_RESET_DEFAULT_REASON = "Server move: stored Seeds PINs can no longer be checked";
 
-/** Why the wipe can't run, or null. The database repeats the reason check. */
-export function pinResetProblem(p: { confirm: string; reason: string }): string | null {
-  if (p.confirm.trim() !== PIN_RESET_CONFIRM_WORDS) return `Type ${PIN_RESET_CONFIRM_WORDS} to confirm.`;
+/**
+ * When Seeds moved servers (UTC). A PIN last set before this can no longer be checked. One set
+ * after it works, so a reset must leave it alone (migration 0293).
+ */
+export const PIN_RESET_DEFAULT_CUTOFF = "2026-12-25T19:10:00.000Z";
+export const PIN_CUTOFF_FORMAT = "YYYY-MM-DD HH:MM";
+/** The cut-off as the form shows it: "2026-12-25 19:10", always UTC. */
+export function cutoffText(iso: string): string {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 16).replace("T", " ") : "";
+}
+/** The typed cut-off as an exact UTC time, or null when it isn't a real date and time. */
+export function parseCutoff(text: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(text.trim());
+  if (!m) return null;
+  const iso = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00.000Z`;
+  const t = Date.parse(iso);
+  // A date that doesn't exist (Feb 30, hour 25) is refused, not rolled over to another day.
+  return Number.isFinite(t) && new Date(t).toISOString() === iso ? iso : null;
+}
+/** The one problem that is only a prompt: it is not shown until the admin starts typing the words. */
+export const PIN_RESET_WORDS_PROBLEM = `Type ${PIN_RESET_CONFIRM_WORDS} to confirm.`;
+export const PIN_CUTOFF_PROBLEM = {
+  format: `Give the time as ${PIN_CUTOFF_FORMAT}, in UTC.`,
+  future: "The time can't be in the future. A reset only reaches PINs that are already stored.",
+  none: "No stored PIN was last set before that time, so there is nothing to reset.",
+} as const;
+/** What the reset would do, in the words the panel and the dialog show. */
+export function pinCutoffCountsText(p: { cutoff: string; before: number; since: number }): { before: string; since: string } {
+  const at = `${cutoffText(p.cutoff)} UTC`;
+  return {
+    before: p.before === 0
+      ? `No stored PIN was last set before ${at}.`
+      : p.before === 1
+      ? `1 member has a PIN last set before ${at}. It would be reset.`
+      : `${p.before} members have a PIN last set before ${at}. They would be reset.`,
+    since: p.since === 0
+      ? "No member has set a PIN since then."
+      : p.since === 1
+        ? "1 member has set a PIN since then. It is left alone and that member gets no notice."
+        : `${p.since} members have set a PIN since then. They are left alone and get no notice.`,
+  };
+}
+
+/**
+ * Why the reset can't run, or null. `cutoff` is the typed text; `before` is how many stored PINs
+ * are older than it, when that is known. The database repeats the reason and the time checks.
+ */
+export function pinResetProblem(p: { confirm: string; reason: string; cutoff: string; before: number | null; now: number }): string | null {
+  const at = parseCutoff(p.cutoff);
+  if (!at) return PIN_CUTOFF_PROBLEM.format;
+  if (Date.parse(at) > p.now) return PIN_CUTOFF_PROBLEM.future;
+  if (p.before === 0) return PIN_CUTOFF_PROBLEM.none;
   const r = p.reason.trim();
   if (r.length < PIN_RESET_REASON_MIN) return "Say why in a few words.";
   if (r.length > PIN_RESET_REASON_MAX) return `Keep the reason under ${PIN_RESET_REASON_MAX} characters.`;
+  if (p.confirm.trim() !== PIN_RESET_CONFIRM_WORDS) return PIN_RESET_WORDS_PROBLEM;
   return null;
+}
+/** True when the form must say why the reset can't run: always for a wrong time or reason, and for the words once typing has started. */
+export function pinResetProblemShown(problem: string | null, confirm: string): boolean {
+  return problem !== null && (problem !== PIN_RESET_WORDS_PROBLEM || confirm.trim().length > 0);
 }
 
 /**

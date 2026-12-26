@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { KeyRound } from "lucide-react";
 import { toast } from "sonner";
-import { getPinResetStatus, resetAllSeedsPins } from "@/lib/approval-pin/team-reset.functions";
-import { PIN_RESET_CONFIRM_WORDS, PIN_RESET_DEFAULT_REASON, PIN_RESET_REASON_MAX, noticeCountsText, pinResetProblem } from "@/lib/approval-pin/team-reset";
+import { getPinResetStatus, resetSeedsPinsBefore } from "@/lib/approval-pin/team-reset.functions";
+import { PIN_CUTOFF_FORMAT, PIN_RESET_CONFIRM_WORDS, PIN_RESET_DEFAULT_CUTOFF, PIN_RESET_DEFAULT_REASON, PIN_RESET_REASON_MAX, cutoffText, noticeCountsText, parseCutoff, pinCutoffCountsText, pinResetProblem, pinResetProblemShown } from "@/lib/approval-pin/team-reset";
 import { Note, fieldLabel, inputCls } from "@/components/account/ui";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,29 +12,39 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 const day = (iso: string) => new Date(iso).toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC" }) + " UTC";
 
 /**
- * Admin → Communication → Email: the two steps of the Seeds PIN reset. Step 1 wipes the stored
- * PINs as one logged reset; step 2 loads the notice for that reset into the form, where it is
- * previewed, sent and kept under Sent emails. The notice can only reach members that reset wiped.
+ * Admin → Communication → Email: the two steps of the Seeds PIN reset. Step 1 wipes, as one logged
+ * reset, the stored PINs last set before a cut-off time (the server move unless the admin types
+ * another); a PIN set since then is kept. Step 2 loads the notice for that reset into the form,
+ * where it is previewed, sent and kept under Sent emails. The notice can only reach members that
+ * reset wiped.
  */
 export function PinResetPanel({ onUseDraft, canSend }: { onUseDraft: (audience: string) => void; canSend: (audience: string) => boolean }) {
   const qc = useQueryClient();
   const load = useServerFn(getPinResetStatus);
-  const reset = useServerFn(resetAllSeedsPins);
-  const q = useQuery({ queryKey: ["admin-pin-reset"], queryFn: () => load(), retry: false });
+  const reset = useServerFn(resetSeedsPinsBefore);
+  const [cutoff, setCutoff] = useState(cutoffText(PIN_RESET_DEFAULT_CUTOFF));
+  // The counts always belong to one exact cut-off. While the typed text isn't a time, the last good one stays on screen.
+  const at = parseCutoff(cutoff);
+  const [asked, setAsked] = useState(PIN_RESET_DEFAULT_CUTOFF);
+  const q = useQuery({ queryKey: ["admin-pin-reset", asked], queryFn: () => load({ data: { cutoff: asked } }), retry: false, placeholderData: keepPreviousData });
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [reason, setReason] = useState(PIN_RESET_DEFAULT_REASON);
   const [busy, setBusy] = useState(false);
-  const problem = pinResetProblem({ confirm, reason });
   if (q.isPending) return null;
   if (q.error || !q.data) return <Note tone="warn">The Seeds PIN reset status couldn't be loaded. Don't send a PIN notice until it loads.</Note>;
-  const { withPin, resets } = q.data;
+  const { withPin, before, since, resets } = q.data;
+  // Counts for another cut-off than the one typed are never used to allow the reset.
+  const counted = !q.isPlaceholderData && q.data.cutoff === at;
+  const problem = pinResetProblem({ confirm, reason, cutoff, before: counted ? before : null, now: Date.now() });
+  const counts = pinCutoffCountsText({ cutoff: q.data.cutoff, before, since });
+  const future = at !== null && Date.parse(at) > Date.now();
   if (!withPin && !resets.length) return null;
 
   async function run() {
     setBusy(true);
     try {
-      const r = await reset({ data: { confirm, reason } });
+      const r = await reset({ data: { confirm, reason, cutoff } });
       toast.success(`${r.wiped} ${r.wiped === 1 ? "PIN was" : "PINs were"} reset. No email was sent.`);
       setOpen(false); setConfirm("");
       await Promise.all([qc.invalidateQueries({ queryKey: ["admin-pin-reset"] }), qc.invalidateQueries({ queryKey: ["admin-email"] })]);
@@ -47,10 +57,11 @@ export function PinResetPanel({ onUseDraft, canSend }: { onUseDraft: (audience: 
     <div className="mb-5 rounded-sm border border-border bg-surface p-4">
       <p className="flex items-center gap-2 text-sm font-semibold"><KeyRound className="h-4 w-4 text-primary" /> Seeds PIN reset</p>
       <p className="mt-1 text-sm text-muted-foreground">
-        {withPin} {withPin === 1 ? "member has" : "members have"} a stored PIN now. Until a member sets a new PIN after a reset, their sends ask for the Telegram tap instead.
+        {withPin} {withPin === 1 ? "member has" : "members have"} a stored PIN now. {counts.before} {counts.since}{" "}
+        Until a member sets a new PIN after a reset, their sends ask for the Telegram tap instead.
       </p>
       <div className="mt-3">
-        <Button type="button" variant="outline" size="sm" disabled={!withPin} onClick={() => setOpen(true)}>1 · Reset {withPin} stored {withPin === 1 ? "PIN" : "PINs"}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={!withPin} onClick={() => setOpen(true)}>1 · Reset the PINs from before a time</Button>
       </div>
       {resets.map((r) => {
         const c = noticeCountsText(r);
@@ -80,13 +91,19 @@ export function PinResetPanel({ onUseDraft, canSend }: { onUseDraft: (audience: 
       <Dialog open={open} onOpenChange={(o) => { if (!busy) setOpen(o); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Reset {withPin} stored {withPin === 1 ? "PIN" : "PINs"}?</DialogTitle>
+            <DialogTitle>Reset the Seeds PINs from before a time?</DialogTitle>
             <DialogDescription>
-              Every stored Seeds PIN is wiped and can't be brought back. Each member's wipe is logged with your name and the reason. Approval choices don't change:
-              until a member sets a new PIN, their sends ask for the Telegram tap, and a member with no Telegram can't approve until the new PIN is set. This sends no email.
+              Every stored Seeds PIN last set before the time below is wiped and can't be brought back. A PIN set at or after it is kept. Each member's wipe is
+              logged with your name and the reason. Approval choices don't change: until a member sets a new PIN, their sends ask for the Telegram tap, and a
+              member with no Telegram can't approve until the new PIN is set. This sends no email.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            <label className="block">
+              <span className={fieldLabel}>Reset PINs last set before ({PIN_CUTOFF_FORMAT}, UTC)</span>
+              <input className={`${inputCls} mt-1 font-mono`} value={cutoff} onChange={(e) => { setCutoff(e.target.value); const next = parseCutoff(e.target.value); if (next) setAsked(next); }} autoComplete="off" />
+            </label>
+            {!at || future ? null : counted ? (before ? <Note tone="info">{counts.before} {counts.since}</Note> : null) : <Note tone="info">Counting…</Note>}
             <label className="block">
               <span className={fieldLabel}>Reason (kept in the log)</span>
               <input className={`${inputCls} mt-1`} maxLength={PIN_RESET_REASON_MAX} value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -95,11 +112,11 @@ export function PinResetPanel({ onUseDraft, canSend }: { onUseDraft: (audience: 
               <span className={fieldLabel}>Type {PIN_RESET_CONFIRM_WORDS} to confirm</span>
               <input className={`${inputCls} mt-1`} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" />
             </label>
-            {problem && confirm ? <Note tone="warn">{problem}</Note> : null}
+            {pinResetProblemShown(problem, confirm) ? <Note tone="warn">{problem}</Note> : null}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="button" variant="destructive" size="sm" disabled={busy || Boolean(problem)} onClick={() => void run()}>{busy ? "Resetting…" : "Reset the PINs"}</Button>
+            <Button type="button" variant="destructive" size="sm" disabled={busy || Boolean(problem) || !counted} onClick={() => void run()}>{busy ? "Resetting…" : counted ? `Reset ${before} ${before === 1 ? "PIN" : "PINs"}` : "Reset the PINs"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

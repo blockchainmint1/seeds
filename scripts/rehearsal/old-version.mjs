@@ -1,0 +1,30 @@
+// the version on main, running on the database that already has the new migrations.
+import { chromium, G, S, sink, db, users } from "./lib.mjs";
+const b = await chromium.launch();
+const ctx = await b.newContext({ storageState: `${S}/admin-state.json`, viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 1 });
+const p = await ctx.newPage();
+p.on("dialog", (d) => void d.accept());
+const say = (k, v) => console.log(`${k}: ${String(v).replace(/\s+/g, " ").trim().slice(0, 900)}`);
+await sink("/_reset", {});
+await sink("/_plan", { address: "reader2@rehearsal.test", plan: "refuse" });
+await p.goto(G + "/admin/communication/email", { waitUntil: "networkidle" });
+await p.locator("form select").first().selectOption("subscribers");
+await p.locator("form input").first().fill("Rehearsal: old version on the new database");
+await p.locator("form textarea").first().fill("Hello {first}. This is a rehearsal email. It goes to a sink on this machine.");
+await p.waitForTimeout(1200);
+const send = p.getByRole("button", { name: /^Send to \d+/ });
+say("send button", `${await send.innerText()} disabled=${await send.isDisabled()}`);
+await send.click();
+await p.getByRole("button", { name: "Send now" }).click();
+await p.locator("[data-sonner-toast]").first().waitFor({ timeout: 60000 });
+await p.waitForTimeout(1000);
+say("old version result", (await p.locator("[data-sonner-toast]").allInnerTexts()).join(" || "));
+await p.goto(G + "/admin/communication/email?tab=sent", { waitUntil: "networkidle" });
+say("old version's sent list (reads email_campaign_stats)", (await p.locator("table").first().innerText()).split("\n").slice(0, 16).join(" "));
+const lines = await db("email_messages?select=to_email,status,claimed_at,notice_key,outcome_unknown_at&to_email=like.reader*&order=to_email");
+say("lines written by the old version", JSON.stringify(lines.map((l) => `${l.to_email}:${l.status}:claimed ${l.claimed_at ? "yes" : "no"}`)));
+say("mail service accepted", JSON.stringify((await sink("/_state")).accepted.map((a) => a.to)));
+// The old version's PIN save: the same call it makes, for a member whose PIN the team reset wiped.
+const rev = await db("rpc/set_approval_pin", { method: "POST", body: JSON.stringify({ _user_id: users.member3, _expected_revision: 0, _salt: "e".repeat(64), _hash: "f".repeat(64), _scheme: "pbkdf2-sha256-hmac-v1" }) });
+say("old version's PIN save after a team reset", `stored as revision ${rev}`);
+await b.close();

@@ -1,3 +1,10 @@
+## Ninth round on the launch branch: release rehearsal (Dec 26)
+- [x] The team PIN reset takes a cut-off (migration 0293). Only PINs last set before the server move are wiped. A member who already set a new PIN keeps it and gets no notice.
+- [x] Deploy rehearsed on a copy of the server stack (`scripts/rehearsal`): the server's migration runner applies 0284 to 0293 on PostgreSQL 17.6, and the version on main keeps working on the migrated database.
+- [x] Signed-in browser on that stack with a mail sink: PIN reset, late and refused mail answers, lost data API with and without the tab, an open page following a switch.
+- [x] Found in the browser and fixed: a future time gave no reason, an unknown-outcome email was counted as waiting on the PIN panel, and two tables were cut off by the dialog.
+- [ ] Before going live: the migration rehearsal on the server with real data, the owner's three decisions, and the steps in `docs/release/launch-runbook.md`.
+
 ## Eighth audit round on the launch branch (Dec 26)
 - [x] SEEDS-020, unclear answer from the mail service: a timeout, dropped connection, server error or unreadable answer is no longer stored as a failure. The email stays unresolved, is in no new send, and an admin records it as sent or marks it as not sent (migration 0292).
 - [x] The auditor's three-member experiment passes on the real mail client against a local sink: one sent, one failed, one unresolved; three unique acceptances after the retry.

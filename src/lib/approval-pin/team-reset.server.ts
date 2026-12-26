@@ -11,7 +11,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { isPlaceholderEmail } from "@/lib/key-signin/rules";
 import { collectByKey } from "@/lib/market-stats";
 import type { Person } from "@/lib/email-admin";
-import { deliveryCounts, noticeSkipReason, notifiedMembers, pinNoticePlan, sendIsEarlier, pinResetAudience, pinResetAudienceLabel, pinResetProblem, recipientSetText, type NoticeMember, type NoticePlan } from "./team-reset";
+import { type NoticeDelivery, PIN_CUTOFF_PROBLEM, PIN_RESET_DEFAULT_CUTOFF, deliveryCounts, noticeSkipReason, notifiedMembers, parseCutoff, pinNoticePlan, sendIsEarlier, pinResetAudience, pinResetAudienceLabel, pinResetProblem, recipientSetText, type NoticeMember, type NoticePlan } from "./team-reset";
 
 function fail(what: string): never { throw new Error(`Couldn't read ${what}. No notice can be sent until this works.`); }
 
@@ -34,7 +34,7 @@ export type PinNotice = {
   /** Fingerprint of the exact recipients a send now would reach. */
   setKey: string;
   /** What has happened to this batch's notice so far. */
-  delivery: { sent: number; failed: number; waiting: number };
+  delivery: NoticeDelivery;
 };
 
 /**
@@ -172,17 +172,26 @@ export type PinResetRow = Omit<PinNotice, "plan"> & { affected: number; toSend: 
 export type PinResetStatus = {
   /** Members with a stored PIN right now. */
   withPin: number;
+  /** The cut-off these two counts were taken for (exact UTC time). */
+  cutoff: string;
+  /** Stored PINs last set before the cut-off: what a reset with it would wipe. */
+  before: number;
+  /** Stored PINs set at or after the cut-off: a reset leaves them alone. */
+  since: number;
   /** Newest first. */
   resets: PinResetRow[];
 };
-export async function pinResetStatus(): Promise<PinResetStatus> {
-  const [pins, notices] = await Promise.all([
+/** `cutoff` is an exact UTC time; without one the server move is used. A count that fails throws: no number is guessed. */
+export async function pinResetStatus(cutoff: string = PIN_RESET_DEFAULT_CUTOFF): Promise<PinResetStatus> {
+  if (!Number.isFinite(Date.parse(cutoff))) throw new Error(PIN_CUTOFF_PROBLEM.format);
+  const [pins, older, notices] = await Promise.all([
     supabaseAdmin.from("approval_pins").select("user_id", { count: "exact", head: true }),
+    supabaseAdmin.from("approval_pins").select("user_id", { count: "exact", head: true }).lt("changed_at", cutoff),
     pinNotices(),
   ]);
-  if (pins.error) fail("the PIN list");
+  if (pins.error || pins.count == null || older.error || older.count == null) fail("the PIN list");
   return {
-    withPin: pins.count ?? 0,
+    withPin: pins.count, cutoff, before: older.count, since: Math.max(0, pins.count - older.count),
     resets: notices.map(({ plan, ...n }) => ({
       ...n, affected: plan.affected, toSend: plan.recipients.length, alreadySet: plan.alreadySet, alreadySent: plan.alreadySent, noEmail: plan.noEmail,
       recipients: plan.recipients,
@@ -190,16 +199,20 @@ export async function pinResetStatus(): Promise<PinResetStatus> {
   };
 }
 
-/** Wipes every stored PIN as one batch. Returns the batch and how many members it wiped. */
-export async function resetAllPins(adminId: string, input: { confirm: string; reason: string }): Promise<{ batchId: string; wiped: number }> {
-  const problem = pinResetProblem(input);
-  if (problem) throw new Error(problem);
-  const { data, error } = await supabaseAdmin.rpc("team_reset_approval_pins", { _actor: adminId, _reason: input.reason.trim() });
+/**
+ * Wipes, as one batch, the stored PINs last set before the cut-off (typed as "YYYY-MM-DD HH:MM",
+ * UTC). A PIN set at or after it is never touched. Returns the batch and how many members it wiped.
+ */
+export async function resetPinsBefore(adminId: string, input: { confirm: string; reason: string; cutoff: string }): Promise<{ batchId: string; wiped: number }> {
+  const problem = pinResetProblem({ ...input, before: null, now: Date.now() });
+  const before = parseCutoff(input.cutoff);
+  if (problem || !before) throw new Error(problem ?? PIN_CUTOFF_PROBLEM.format);
+  const { data, error } = await supabaseAdmin.rpc("team_reset_approval_pins", { _actor: adminId, _reason: input.reason.trim(), _changed_before: before });
   if (error || !data) {
     console.error("[pin-reset] team reset failed", error?.message);
-    throw new Error(error?.message?.includes("No stored PIN") ? "There is no stored PIN to reset." : "Couldn't reset the PINs. Nothing was changed.");
+    throw new Error(error?.message?.includes("No stored PIN") ? PIN_CUTOFF_PROBLEM.none : error?.message?.includes("time in the past") ? PIN_CUTOFF_PROBLEM.future : "Couldn't reset the PINs. Nothing was changed.");
   }
   const { count } = await supabaseAdmin.from("approval_pin_reset_members").select("user_id", { count: "exact", head: true }).eq("batch_id", data);
-  console.info("[pin-reset] team reset", { by: adminId, batch: data, wiped: count });
+  console.info("[pin-reset] team reset", { by: adminId, batch: data, before, wiped: count });
   return { batchId: data, wiped: count ?? 0 };
 }

@@ -200,6 +200,6 @@ describe("the rules and the words", () => {
     expect(body(after, "email_campaign_stats")).toContain("WHERE m.status = 'sending' AND (m.claimed_at <= clock_timestamp() - interval '15 minutes' OR (m.outcome_unknown_at >= m.claimed_at) IS TRUE)),");
     expect(body(after, "email_campaign_stats")).toContain("WHERE m.status = 'sending' AND NOT (m.claimed_at <= clock_timestamp() - interval '15 minutes' OR (m.outcome_unknown_at >= m.claimed_at) IS TRUE))");
     expect(after).toContain("ALTER TABLE public.email_messages ADD COLUMN outcome_unknown_at timestamptz;");
-    expect(JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8")).entries.at(-1).tag).toBe("0292_email_outcome_unknown");
+    expect(JSON.parse(readFileSync("drizzle/migrations/meta/_journal.json", "utf8")).entries.find((e: { idx: number }) => e.idx === 292).tag).toBe("0292_email_outcome_unknown");
   });
 });

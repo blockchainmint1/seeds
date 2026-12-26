@@ -43,8 +43,12 @@ test.skipIf(!writerAvailable)("serialized revision changes, append-only events a
       IF NOT has_function_privilege('service_role', 'public.set_approval_pin(uuid,integer,text,text,text)', 'EXECUTE') THEN
         RAISE EXCEPTION 'Protected writer unavailable';
       END IF;
+      -- A member who never had a PIN. After a team reset a member has no stored PIN but keeps their
+      -- history, and their next PIN continues that numbering (migration 0284), so "no PIN row" alone
+      -- does not mean the first revision is 1.
       SELECT p.id INTO member FROM public.profiles p
-      WHERE NOT EXISTS (SELECT 1 FROM public.approval_pins x WHERE x.user_id = p.id) LIMIT 1;
+      WHERE NOT EXISTS (SELECT 1 FROM public.approval_pins x WHERE x.user_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM public.approval_pin_events e WHERE e.user_id = p.id) LIMIT 1;
       IF member IS NULL THEN RAISE EXCEPTION 'Requires an unused profile for rollback-only assertions'; END IF;
       result := public.set_approval_pin(member, 0, repeat('ab',32), repeat('cd',32), 'pbkdf2-sha256-hmac-v1');
       IF result <> 1 THEN RAISE EXCEPTION 'Wrong first revision'; END IF;

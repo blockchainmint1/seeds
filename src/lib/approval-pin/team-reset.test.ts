@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { audienceKind, draftProblem, isAccountAudience } from "@/lib/email-admin";
 import { parseBody, personalize } from "@/lib/email/compose";
 import { PIN_LINK_WINDOW_MS, effectiveMethod } from "./rules";
-import { PIN_NOTICE_CHANGED, PIN_RESET_AUDIENCE, PIN_RESET_CONFIRM_WORDS, PIN_RESET_DEFAULT_REASON, PIN_RESET_DRAFT, deliveryCounts, noticeCountsText, notifiedMembers, pinNoticePlan, pinResetAudience, pinResetAudienceLabel, pinResetBatchOf, pinResetProblem, recipientSetText, type NoticeMember } from "./team-reset";
+import { PIN_NOTICE_CHANGED, PIN_RESET_AUDIENCE, PIN_RESET_CONFIRM_WORDS, PIN_RESET_DEFAULT_REASON, PIN_RESET_DRAFT, deliveryCounts, noticeCountsText, notifiedMembers, pinNoticePlan, pinResetAudience, pinResetAudienceLabel, pinResetBatchOf, PIN_CUTOFF_PROBLEM, PIN_RESET_DEFAULT_CUTOFF, PIN_RESET_WORDS_PROBLEM, cutoffText, parseCutoff, pinCutoffCountsText, pinResetProblem, pinResetProblemShown, recipientSetText, type NoticeMember } from "./team-reset";
 
 describe("PIN reset notice", () => {
   const text = PIN_RESET_DRAFT.body;
@@ -64,11 +64,88 @@ describe("PIN reset audience and confirmation", () => {
   test("the audience label names the day of the reset", () => {
     expect(pinResetAudienceLabel("2026-12-26T03:10:00Z")).toBe("Members whose Seeds PIN was reset on Dec 26, 2026");
   });
+  const NOW = Date.parse("2026-12-27T00:00:00Z");
+  const good = { confirm: PIN_RESET_CONFIRM_WORDS, reason: PIN_RESET_DEFAULT_REASON, cutoff: "2026-12-25 19:10", before: 24 as number | null, now: NOW };
   test("the wipe needs the exact words and a reason", () => {
-    expect(pinResetProblem({ confirm: PIN_RESET_CONFIRM_WORDS, reason: PIN_RESET_DEFAULT_REASON })).toBeNull();
-    expect(pinResetProblem({ confirm: "reset pins", reason: PIN_RESET_DEFAULT_REASON })).toMatch(/Type RESET PINS/);
-    expect(pinResetProblem({ confirm: PIN_RESET_CONFIRM_WORDS, reason: "move" })).toMatch(/why/);
-    expect(pinResetProblem({ confirm: PIN_RESET_CONFIRM_WORDS, reason: "x".repeat(201) })).toMatch(/under 200/);
+    expect(pinResetProblem(good)).toBeNull();
+    expect(pinResetProblem({ ...good, confirm: "reset pins" })).toMatch(/Type RESET PINS/);
+    expect(pinResetProblem({ ...good, reason: "move" })).toMatch(/why/);
+    expect(pinResetProblem({ ...good, reason: "x".repeat(201) })).toMatch(/under 200/);
+  });
+  test("the wipe needs a real past time, and something older than it to reset", () => {
+    for (const bad of ["", "yesterday", "2026-12-25", "2026-12-25 19:10:00", "25/12/2026 19:10", "2026-02-30 10:00", "2026-12-25 24:00", "2026-13-01 00:00"]) {
+      expect(parseCutoff(bad)).toBeNull();
+      expect(pinResetProblem({ ...good, cutoff: bad })).toBe(PIN_CUTOFF_PROBLEM.format);
+    }
+    expect(pinResetProblem({ ...good, cutoff: "2026-12-27 00:01" })).toBe(PIN_CUTOFF_PROBLEM.future);
+    expect(pinResetProblem({ ...good, cutoff: "2026-12-27 00:00" })).toBeNull();
+    expect(pinResetProblem({ ...good, before: 0 })).toBe(PIN_CUTOFF_PROBLEM.none);
+    // Not counted yet is not "nothing to reset": the server and the database decide then.
+    expect(pinResetProblem({ ...good, before: null })).toBeNull();
+    // The time is checked before the words, so a wrong time is never hidden behind "type the words".
+    expect(pinResetProblem({ ...good, cutoff: "soon", confirm: "" })).toBe(PIN_CUTOFF_PROBLEM.format);
+  });
+  test("every reason the button is off is shown, except the prompt for the words before typing starts", () => {
+    // Found in a signed-in browser run: a future time switched the button off and said nothing.
+    for (const [cutoff, before] of [["soon", 24], ["2026-12-27 00:01", 24], ["2026-12-25 19:10", 0]] as const) {
+      const problem = pinResetProblem({ ...good, cutoff, before, confirm: "" });
+      expect(problem).not.toBeNull();
+      expect(pinResetProblemShown(problem, "")).toBe(true);
+    }
+    expect(pinResetProblemShown(pinResetProblem({ ...good, reason: "move", confirm: "" }), "")).toBe(true);
+    const words = pinResetProblem({ ...good, confirm: "" });
+    expect(words).toBe(PIN_RESET_WORDS_PROBLEM);
+    expect(pinResetProblemShown(words, "")).toBe(false);
+    expect(pinResetProblemShown(words, "  ")).toBe(false);
+    expect(pinResetProblemShown(pinResetProblem({ ...good, confirm: "RESET" }), "RESET")).toBe(true);
+    expect(pinResetProblemShown(null, "RESET PINS")).toBe(false);
+    const panel = readFileSync(join(import.meta.dir, "../../components/admin/PinResetPanel.tsx"), "utf8");
+    expect(panel).toContain("{pinResetProblemShown(problem, confirm) ? <Note tone=\"warn\">{problem}</Note> : null}");
+  });
+  test("the typed cut-off is read as UTC and round-trips", () => {
+    expect(parseCutoff("2026-12-25 19:10")).toBe("2026-12-25T19:10:00.000Z");
+    expect(parseCutoff(" 2026-12-25T19:10 ")).toBe("2026-12-25T19:10:00.000Z");
+    expect(cutoffText(PIN_RESET_DEFAULT_CUTOFF)).toBe("2026-12-25 19:10");
+    expect(parseCutoff(cutoffText(PIN_RESET_DEFAULT_CUTOFF))).toBe(PIN_RESET_DEFAULT_CUTOFF);
+    expect(cutoffText("not a time")).toBe("");
+  });
+  test("the counts say who is reset and who is left alone", () => {
+    const at = PIN_RESET_DEFAULT_CUTOFF;
+    expect(pinCutoffCountsText({ cutoff: at, before: 24, since: 2 })).toEqual({
+      before: "24 members have a PIN last set before 2026-12-25 19:10 UTC. They would be reset.",
+      since: "2 members have set a PIN since then. They are left alone and get no notice.",
+    });
+    expect(pinCutoffCountsText({ cutoff: at, before: 1, since: 1 })).toEqual({
+      before: "1 member has a PIN last set before 2026-12-25 19:10 UTC. It would be reset.",
+      since: "1 member has set a PIN since then. It is left alone and that member gets no notice.",
+    });
+    expect(pinCutoffCountsText({ cutoff: at, before: 0, since: 0 })).toEqual({
+      before: "No stored PIN was last set before 2026-12-25 19:10 UTC.",
+      since: "No member has set a PIN since then.",
+    });
+  });
+});
+
+describe("migration 0293", () => {
+  const sql = readFileSync(join(import.meta.dir, "../../../drizzle/migrations/0293_team_pin_reset_cutoff.sql"), "utf8");
+  test("the reset that wiped every PIN is dropped and the new one is server-only", () => {
+    expect(sql).toContain("DROP FUNCTION public.team_reset_approval_pins(uuid, text);");
+    expect(sql).toContain("REVOKE ALL ON FUNCTION public.team_reset_approval_pins(uuid, text, timestamptz) FROM PUBLIC, anon, authenticated");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.team_reset_approval_pins(uuid, text, timestamptz) TO service_role");
+  });
+  test("the cut-off picks the members and is checked again when each PIN is deleted", () => {
+    expect(sql).toContain("FOR target IN SELECT user_id FROM public.approval_pins WHERE changed_at < _changed_before ORDER BY user_id LOOP");
+    expect(sql).toContain("DELETE FROM public.approval_pins WHERE user_id = target AND changed_at < _changed_before RETURNING revision INTO old_revision");
+    expect(sql).not.toMatch(/DELETE FROM public\.approval_pins WHERE user_id = target RETURNING/);
+    expect(sql).toContain("_changed_before IS NULL OR _changed_before > clock_timestamp()");
+  });
+  test("the server always passes a cut-off, and the panel never offers a reset without counts for the typed time", () => {
+    const server = readFileSync(join(import.meta.dir, "team-reset.server.ts"), "utf8");
+    expect(server).toContain('rpc("team_reset_approval_pins", { _actor: adminId, _reason: input.reason.trim(), _changed_before: before })');
+    expect(server).toContain('.lt("changed_at", cutoff)');
+    const panel = readFileSync(join(import.meta.dir, "../../components/admin/PinResetPanel.tsx"), "utf8");
+    expect(panel).toContain("const counted = !q.isPlaceholderData && q.data.cutoff === at;");
+    expect(panel).toContain("disabled={busy || Boolean(problem) || !counted}");
   });
 });
 
@@ -157,7 +234,7 @@ describe("who a reset's notice reaches (SEEDS-015)", () => {
   });
   test("delivery is counted from the stored message lines, separately from the reset count", () => {
     const lines = [{ status: "sent" }, { status: "sent" }, { status: "failed" }, { status: "queued" }, { status: "sending" }, { status: "skipped" }];
-    expect(deliveryCounts(lines)).toEqual({ sent: 2, failed: 1, waiting: 2 });
+    expect(deliveryCounts(lines)).toEqual({ sent: 2, failed: 1, waiting: 1, unsettled: 1 });
     const text = noticeCountsText({ affected: 26, toSend: 20, alreadySet: 3, alreadySent: 2, noEmail: 1, delivery: deliveryCounts(lines) });
     expect(text.affected).toBe("This reset wiped the PIN of 26 members.");
     expect(text.toSend).toBe("A send now would go to 20 members.");
@@ -166,7 +243,11 @@ describe("who a reset's notice reaches (SEEDS-015)", () => {
       "Left out: 2 members already sent this notice, or waiting in a send.",
       "Can't be reached: 1 member with no email address on the account.",
     ]);
-    expect(text.delivery).toBe("Emails so far: 2 sent, 1 failed, 2 waiting. A failed one is offered again.");
+    // Found in a signed-in browser run: a line with no clear answer from the mail service was shown as "waiting".
+    expect(text.delivery).toBe("Emails so far: 2 sent, 1 failed, 1 waiting, 1 not settled. A failed one is offered again. One that is not settled is being sent now, or its outcome is not known: open the email under Sent emails. That member is in no new send until it is settled.");
+    expect(noticeCountsText({ affected: 3, toSend: 0, alreadySet: 0, alreadySent: 3, noEmail: 0, delivery: deliveryCounts([{ status: "sent" }, { status: "failed" }, { status: "queued" }]) }).delivery)
+      .toBe("Emails so far: 1 sent, 1 failed, 1 waiting. A failed one is offered again.");
+    expect(noticeCountsText({ affected: 1, toSend: 0, alreadySet: 0, alreadySent: 1, noEmail: 0, delivery: deliveryCounts([{ status: "sending" }]) }).delivery).toMatch(/^Emails so far: 0 sent, 0 failed, 0 waiting, 1 not settled\./);
     const fresh = noticeCountsText({ affected: 1, toSend: 0, alreadySet: 1, alreadySent: 0, noEmail: 0, delivery: deliveryCounts([]) });
     expect(fresh.toSend).toBe("Nobody is left to send to.");
     expect(fresh.delivery).toBe("No notice has been sent for this reset yet.");
