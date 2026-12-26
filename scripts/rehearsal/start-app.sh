@@ -30,7 +30,7 @@ sleep 1
 # The settings below exist only here. The mail keys are not real: preload.mjs sends mail to the sink.
 (
   export NODE_ENV=production PORT=3000 HOST=127.0.0.1 SUPABASE_URL=http://127.0.0.1:8000 SUPABASE_PUBLISHABLE_KEY=$ANON_KEY SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY
-  export EMAIL_LINK_SECRET=rehearsal-only-link-secret-0000000000000000 AWS_SES_ACCESS_KEY_ID=rehearsal-only-not-a-key-id AWS_SES_SECRET_ACCESS_KEY=rehearsal-only-not-a-real-key AWS_SES_REGION=us-east-1
+  export LOVABLE_CRON_SECRET=rehearsal-only-job-caller EMAIL_LINK_SECRET=rehearsal-only-link-secret-0000000000000000 AWS_SES_ACCESS_KEY_ID=rehearsal-only-not-a-key-id AWS_SES_SECRET_ACCESS_KEY=rehearsal-only-not-a-real-key AWS_SES_REGION=us-east-1
   unset HTTPS_PROXY https_proxy HTTP_PROXY http_proxy
   exec nohup node --import "$HERE/preload.mjs" .output/server/index.mjs > "$R/app.log" 2>&1
 ) &

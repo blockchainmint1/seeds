@@ -51,36 +51,55 @@ runs them. A release decision remains with the owner.
 
 ## The deploy
 
-Pick a quiet hour. Each step is run by the owner; stop at the first thing that is not as written.
+Pick a quiet hour, away from 03:15 UTC when the nightly backup runs. Each step is run by the
+owner; stop at the first thing that is not as written. Have the commands for steps 3 and 4 ready
+before starting step 2: between the migration and the new version, the old version and its
+timed jobs (they fire every minute) run on the new database. That was rehearsed, and it should
+still be minutes, not longer.
 
-1. Backup, pull and migrate, then stop:
+1. Write down what is running now. This is the commit to go back to. Stay in the same terminal
+   for the next step, which uses it:
 
    ```bash
-   cd ~/selfhost && bin/backup seeds && cd ~/src/seeds && git pull && cd ~/selfhost && bin/migrate seeds ~/src/seeds
+   BEFORE=$(git -C ~/src/seeds rev-parse HEAD); echo "running now: $BEFORE"
    ```
 
-   Expect ten lines `applying 0284_…` to `applying 0293_…` and `done: 10 applied`. If a
+2. Backup, pull and migrate, then stop:
+
+   ```bash
+   cd ~/selfhost && bin/backup seeds && cd ~/src/seeds && git pull && git log --oneline "$BEFORE"..HEAD && cd ~/selfhost && bin/migrate seeds ~/src/seeds
+   ```
+
+   The pull takes whatever is on `main` at that moment, and other work is pushed to `main` too.
+   The `git log` line lists what arrived: it must be the launch release and nothing unexpected.
+   Then expect ten lines `applying 0284_…` to `applying 0293_…` and `done: 10 applied`. If a
    migration fails, nothing from that file is kept, the line stops, and the old version keeps
    running. Do not start the new version; send the error to the developer.
 
-2. The read-only check, before the new version starts:
+3. The read-only check, before the new version starts:
 
    ```bash
    docker exec -i seeds-db-1 psql -U supabase_admin -d postgres -At -F ' | ' < ~/src/seeds/scripts/verify-launch-migrations.sql | awk -F ' [|] ' '$2 != "t" { print; bad++ } END { print NR " checks, " bad + 0 " not ok" }'
    ```
 
-   Expect `49 checks, 0 not ok`. Any other line names what is missing: do not start the new
-   version, and send the output to the developer.
+   Expect exactly `49 checks, 0 not ok`. Anything else is a stop, including a smaller number of
+   checks, which means the check itself failed part-way. Do not start the new version, and send
+   the output to the developer.
 
-3. Start the new version:
+4. Start the new version, then look at the timed jobs:
 
    ```bash
    cd ~/selfhost && bin/up seeds && sleep 30 && bin/status
    ```
 
-   The site answers 502 for a few seconds while the container is swapped.
+   ```bash
+   tail -20 ~/selfhost/apps/seeds/jobs.log
+   ```
 
-4. Look, signed in as an admin:
+   The site answers 502 for a few seconds while the container is swapped. `bin/status` only says
+   the site answers; the job log must show 200 for the entries after the restart.
+
+5. Look, signed in as an admin:
    - Admin, Trading, Paths: the "Server check" line shows a time from the last minute, and the
      counts read 4 open, 13 early access, 4 off.
    - Admin, Communication, Email: the page loads, and the Seeds PIN reset panel shows how many
@@ -93,7 +112,7 @@ Pick a quiet hour. Each step is run by the owner; stop at the first thing that i
 The fallback is the previous version on the migrated database. No data is restored.
 
 ```bash
-cd ~/src/seeds && git checkout <the commit main had before> && cd ~/selfhost && bin/up seeds
+cd ~/src/seeds && git checkout <the commit written down in step 1> && cd ~/selfhost && bin/up seeds
 ```
 
 This was rehearsed: the version on `main`, running on a database with all ten migrations, sent an
@@ -101,14 +120,22 @@ email, showed its sent list and saved a PIN. Restoring the backup is a last reso
 every trade, deposit and sign-up made after the backup, and it has never been used on the live
 database as a rollback. Do not restore without the developer and the server session agreeing.
 
-After a rollback, `~/src/seeds` is not on `main`. Check it out again before the next deploy.
+After a rollback, `~/src/seeds` is not on `main`, and a `git pull` there fails instead of
+deploying something by accident. The way back, before the next deploy:
+
+```bash
+cd ~/src/seeds && git checkout main && git pull
+```
+
+Rolling the code back does not undo the migrations. The next deploy's `bin/migrate` sees the ten
+as already applied and applies nothing.
 
 ## After it is live, each one a separate decision
 
 1. **PIN reset.** In Admin, Communication, Email: "Reset the PINs from before a time". The time
    is filled in as the server move, 2026-12-25 19:10 UTC. The panel says how many PINs are from
-   before it (24 when last counted) and how many were set since (2). Only the first group is
-   reset. Then tell the server session, which removes its temporary fast-reset rule.
+   before it and how many were set since; take both numbers from the panel on the day (the
+   owner counted 24 from before the move on Dec 26). Only the first group is reset. Then tell the server session, which removes its temporary fast-reset rule.
 2. **PIN notice.** "Load the notice for this reset", preview, send. It reaches only the members
    that reset wiped. If the result says an outcome is not known, open the email under Sent emails
    and settle those lines there before sending anything else.

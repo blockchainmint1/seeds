@@ -3,7 +3,13 @@
 -- Every row must say ok = t. It changes nothing and can be run as often as needed, for example:
 --   psql -At -F ' | ' -f scripts/verify-launch-migrations.sql
 -- Run it after the migrations and before the new version starts. A row with ok = f names what is
--- missing; do not start the new version until every row says t.
+-- missing; do not start the new version until every row says t. There are 49 rows: fewer means
+-- the check itself stopped on an error, which is also a stop.
+-- Permissions are asked per role with has_function_privilege, so the answer does not depend on
+-- who runs the file. The session is made read-only, so the file cannot change anything.
+\set QUIET 1
+\set ON_ERROR_STOP 1
+SET default_transaction_read_only = on;
 WITH fn(migration, signature) AS (VALUES
   ('0284', 'public.set_approval_pin(uuid, integer, text, text, text)'),
   ('0293', 'public.team_reset_approval_pins(uuid, text, timestamp with time zone)'),

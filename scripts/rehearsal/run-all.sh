@@ -45,10 +45,16 @@ node open-page-switch.mjs
 step "what the member sees on that open page"
 node open-page-recovery.mjs
 
+step "the release: every timed job, once"
+./jobs.sh
+
 step "the version on main, on the migrated database"
 ./seed.sh subscribers
 ./start-app.sh "$MAIN"
 node old-version.mjs
+
+step "the version on main, on the migrated database: every timed job, once"
+./jobs.sh
 
 step "the read-only check once more, after everything above"
 docker exec -i seeds-db-1 psql -U supabase_admin -d postgres -At -F ' | ' < "$RELEASE/scripts/verify-launch-migrations.sql" | awk -F ' [|] ' '$2 != "t" { print; bad++ } END { print NR " checks, " bad + 0 " not ok" }'
