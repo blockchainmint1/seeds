@@ -37,7 +37,7 @@ describe("a member who set a new PIN after the list was saved is not sent the no
     db.tables.approval_pins.push({ user_id: waiting[0].user_id });
     same([(await plan()).alreadySet, (await campaignDetail(made.id)).recovery.waiting], [1, 1], "a new PIN, and the archive still shows one waiting");
     // "Send to the 1 waiting" in the archive runs the same batch sender.
-    same(await sendCampaignBatch(made.id), { sent: 0, failed: 0, skipped: 1, left: 0, unconfirmed: [], stopped: null }, "the resumed batch skips it");
+    same(await sendCampaignBatch(made.id), { sent: 0, failed: 0, skipped: 1, left: 0, unconfirmed: [], unanswered: 0, stopped: null }, "the resumed batch skips it");
     once();
     same([mail.sent.length, mail.sent.includes(waiting[0].to_email), statuses(), waiting[0].note], [40, false, { sent: 40, skipped: 1 }, "Set a new PIN before this was sent, so the notice no longer applies."], "40 sent, one skipped");
     await sendAll(made.id);

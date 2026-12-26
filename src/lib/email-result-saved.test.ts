@@ -17,7 +17,7 @@ describe("a write that fails once after the mail service accepted the email (SEE
     const made = await start();
     let failed = 0;
     db.failWrite = (table, patch) => (table === "email_messages" && patch.status === "sent" && !failed++) ? "error" : false;
-    same(await sendCampaignBatch(made.id), { sent: 1, failed: 0, skipped: 0, left: 0, unconfirmed: [], stopped: null }, "reported as sent only because it was saved");
+    same(await sendCampaignBatch(made.id), { sent: 1, failed: 0, skipped: 0, left: 0, unconfirmed: [], unanswered: 0, stopped: null }, "reported as sent only because it was saved");
     const line = db.tables.email_messages[0];
     same([failed > 0, mail.sent.length, line.status, line.ses_message_id, (await campaignDetail(made.id)).counts.sent, await eligible()], [true, 1, "sent", "ses-1", 1, 0], "one acceptance, one sent line");
     // 16 minutes later there is nothing cut off to mark, and no new send can include this person.
@@ -34,7 +34,7 @@ describe("a write that fails once after the mail service accepted the email (SEE
     let lost = 0;
     db.failWrite = (table, patch) => (table === "email_messages" && patch.status === "sent" && !lost++) ? "lost" : false;
     const before = db.writes.email_messages ?? 0;
-    same(await sendCampaignBatch(made.id), { sent: 1, failed: 0, skipped: 0, left: 0, unconfirmed: [], stopped: null }, "sent");
+    same(await sendCampaignBatch(made.id), { sent: 1, failed: 0, skipped: 0, left: 0, unconfirmed: [], unanswered: 0, stopped: null }, "sent");
     same([(db.writes.email_messages ?? 0) - before, mail.sent.length, statuses(), await eligible()], [1, 1, { sent: 1 }, 0], "one write, one acceptance, one sent line");
   `)), T);
   test("the line was marked 'not sent' in flight and the write that puts the success back fails once: it is retried and the success stands", () => ok(run(`
@@ -47,7 +47,7 @@ describe("a write that fails once after the mail service accepted the email (SEE
     line.status = "failed"; line.note = ${JSON.stringify(MARKED)};
     failRestore = (n) => n === 1;
     mail.release();
-    same(await sending, { sent: 1, failed: 0, skipped: 0, left: 0, unconfirmed: [], stopped: null }, "sent");
+    same(await sending, { sent: 1, failed: 0, skipped: 0, left: 0, unconfirmed: [], unanswered: 0, stopped: null }, "sent");
     same([restores, line.status, line.note, mail.sent.length, await eligible()], [2, "sent", null, 1, 0], "the fallback failed once, then saved");
   `)), T);
   test("a refusal by the mail service whose result can't be saved at first is still recorded as not sent", () => ok(run(`
@@ -154,8 +154,8 @@ describe("the rule and its wiring (SEEDS-020)", () => {
     expect(outcomeStored(sent, { status: "failed", note: MARKED, ses_message_id: null })).toBe("restore");
     // Sent under a different reference, or failed for another reason: not this result, and not something to overwrite.
     expect(outcomeStored(sent, { status: "sent", note: null, ses_message_id: "ref-2" })).toBe("moved_on");
-    expect(outcomeStored(sent, { status: "failed", note: "The mail service refused or didn't answer.", ses_message_id: null })).toBe("moved_on");
-    const failed = { status: "failed" as const, note: "The mail service refused or didn't answer." };
+    expect(outcomeStored(sent, { status: "failed", note: "The mail service refused it.", ses_message_id: null })).toBe("moved_on");
+    const failed = { status: "failed" as const, note: "The mail service refused it." };
     expect(outcomeStored(failed, { status: "failed", note: failed.note, ses_message_id: null })).toBe("saved");
     expect(outcomeStored(failed, { status: "failed", note: MARKED, ses_message_id: null })).toBe("moved_on");
   });

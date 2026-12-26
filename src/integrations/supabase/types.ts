@@ -2086,6 +2086,7 @@ export type Database = {
           id: string
           last_clicked_at: string | null
           note: string | null
+          outcome_unknown_at: string | null
           notice_key: string | null
           sent_at: string | null
           sent_by: string | null
@@ -2106,6 +2107,7 @@ export type Database = {
           id?: string
           last_clicked_at?: string | null
           note?: string | null
+          outcome_unknown_at?: string | null
           notice_key?: string | null
           sent_at?: string | null
           sent_by?: string | null
@@ -2125,6 +2127,7 @@ export type Database = {
           id?: string
           last_clicked_at?: string | null
           note?: string | null
+          outcome_unknown_at?: string | null
           notice_key?: string | null
           sent_at?: string | null
           sent_by?: string | null
@@ -9668,6 +9671,7 @@ export type Database = {
         Args: { _actor: string; _key: string; _state: string; _notes: string; _tested: boolean }
         Returns: string
       }
+      mark_email_outcome_unknown: { Args: { _line: string; _note: string }; Returns: number }
       resolve_reviewed_email_sends: { Args: { _campaign: string; _lines: Json; _outcome: string; _note: string }; Returns: number }
       restore_accepted_email: { Args: { _line: string; _reference: string; _marked_note: string; _cancel_note: string; _duplicate_note: string }; Returns: string }
       prepare_email_campaign: {

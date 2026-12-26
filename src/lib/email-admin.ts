@@ -94,10 +94,20 @@ export function claimIsStale(claimedAt: string | null, now: number = Date.now())
   const at = claimedAt ? Date.parse(claimedAt) : NaN;
   return Number.isFinite(at) && now - at >= INTERRUPTED_AFTER_MINUTES * 60_000;
 }
+type Unsettled = { status: string; claimed_at: string | null; outcome_unknown_at?: string | null };
+/** The mail service gave no clear answer for this pick-up (migration 0292). A mark older than the pick-up belongs to an earlier one. */
+export function outcomeUnknown(r: { claimed_at: string | null; outcome_unknown_at?: string | null }): boolean {
+  const [marked, claimed] = [r.outcome_unknown_at ? Date.parse(r.outcome_unknown_at) : NaN, r.claimed_at ? Date.parse(r.claimed_at) : NaN];
+  return Number.isFinite(marked) && Number.isFinite(claimed) && marked >= claimed;
+}
+/** A line whose outcome isn't known and that nothing is still working on: cut off 15 minutes ago, or left without a clear answer. */
+export function outcomeNotKnown(r: Unsettled, now: number = Date.now()): boolean {
+  return r.status === "sending" && (claimIsStale(r.claimed_at, now) || outcomeUnknown(r));
+}
 /** What the archive offers for a send that didn't finish (audit SEEDS-017). Pure. */
-export function campaignRecovery(rows: readonly { status: string; claimed_at: string | null }[], now: number = Date.now()): CampaignRecovery {
+export function campaignRecovery(rows: readonly Unsettled[], now: number = Date.now()): CampaignRecovery {
   const sending = rows.filter((r) => r.status === "sending");
-  const interrupted = sending.filter((r) => claimIsStale(r.claimed_at, now)).length;
+  const interrupted = sending.filter((r) => outcomeNotKnown(r, now)).length;
   return { waiting: rows.filter((r) => r.status === "queued").length, interrupted, inProgress: sending.length - interrupted };
 }
 export const RECOVERY_ACTIONS = ["cancel_waiting", "mark_interrupted", "record_sent"] as const;
@@ -131,14 +141,14 @@ export function linesNamedIn(text: string, ids: readonly string[]): string[] {
 export function countsLine(c: CampaignCounts, r: CampaignRecovery): string {
   const parts = [`${c.sent} sent`, `${c.failed} didn't send`, `${c.skipped} left out or cancelled`, `${c.waiting} waiting`];
   if (r.inProgress) parts.push(`${r.inProgress} being sent now`);
-  if (r.interrupted) parts.push(`${r.interrupted} cut off (outcome not known)`);
+  if (r.interrupted) parts.push(`${r.interrupted} with outcome not known`);
   return `${c.total} on this email: ${parts.join(", ")}.`;
 }
 /** The "not settled" cell of the list of sends: emails being sent now and emails cut off, never mixed with failures. */
 export function unsettledLabel(c: { interrupted: number; inProgress: number }): string {
   const parts: string[] = [];
   if (c.inProgress) parts.push(`${c.inProgress} being sent now`);
-  if (c.interrupted) parts.push(`${c.interrupted} cut off`);
+  if (c.interrupted) parts.push(`${c.interrupted} outcome not known`);
   return parts.join(" · ") || "—";
 }
 /**
@@ -147,7 +157,9 @@ export function unsettledLabel(c: { interrupted: number; inProgress: number }): 
  * could not be saved is in `unconfirmed`, with a receipt the server signed; it is never counted as sent
  * and never sent again. `stopped` says why the step ended early, when it did.
  */
-export type BatchResult = { sent: number; failed: number; skipped: number; left: number; unconfirmed: { id: string; receipt: string }[]; stopped: string | null };
+/** `unanswered`: emails handed to the mail service that got no clear answer. They are not failures and not successes (audit SEEDS-020, round 7). */
+export type BatchResult = { sent: number; failed: number; skipped: number; left: number; unconfirmed: { id: string; receipt: string }[]; unanswered: number; stopped: string | null };
+export const SEND_UNANSWERED = "The mail service gave no clear answer for some emails, so sending stopped. It isn't known whether those went out. They are listed under this email as \"outcome not known\": check with the mail service, then record them as sent or mark them as not sent. Nobody else was emailed after that; the rest are still waiting.";
 /**
  * What recording accepted emails did (audit SEEDS-020). `recorded` lines are stored as sent.
  * `replacementsCancelled`: of those, how many had a newer send waiting for the same member; that waiting
@@ -236,6 +248,8 @@ export const STATUS_LABEL: Record<string, string> = {
 };
 /** A line picked up 15 or more minutes ago that never finished. It is not a failure: nobody knows yet whether it went out. */
 export const CUT_OFF_LABEL = "Cut off: outcome not known";
+/** A line the mail service gave no clear answer for. Not a failure either. */
+export const UNANSWERED_LABEL = "No clear answer: outcome not known";
 
 export const TEMPLATE_LABEL_FALLBACK = "Email from Seeds";
 

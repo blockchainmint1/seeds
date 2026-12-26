@@ -14,10 +14,10 @@ everything else. This is that record. `scripts/lint-baseline.sh` reproduces ever
 
 Measured with `scripts/lint-baseline.sh` (ESLint over the whole repository).
 
-| | `main` at `9a4078b` | `claude/launch-dec25`, seventh audit round |
+| | `main` at `9a4078b` | `claude/launch-dec25`, eighth audit round |
 |---|---:|---:|
-| Files linted | 1,280 | 1,318 |
-| Formatting diagnostics | 39,323 in 1,120 files | 40,849 in 1,157 files |
+| Files linted | 1,280 | 1,320 |
+| Formatting diagnostics | 39,323 in 1,120 files | 40,933 in 1,160 files |
 | Other errors | 169 | 169 |
 | Other warnings | 52 | 52 |
 
@@ -61,7 +61,7 @@ off, and compares them by file, rule and message. It exits 1 if the change adds 
 Run it after the last edit. An earlier round missed one new `no-useless-escape` because the
 comparison ran before a final edit.
 
-Result for the seventh audit round: 184 of the changed files exist on `main` and 222 here; 16 errors
+Result for the eighth audit round: 185 of the changed files exist on `main` and 225 here; 16 errors
 and 20 warnings on both sides; no new file, rule and message combination.
 
 ## The existing 221 diagnostics

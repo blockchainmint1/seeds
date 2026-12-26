@@ -11,7 +11,7 @@ import { fmtAgo } from "@/lib/format";
 import { statusText, when } from "./format";
 
 export type Msg = {
-  cutOff?: boolean; claimedAt?: string | null;
+  cutOff?: boolean; unanswered?: boolean; claimedAt?: string | null;
   id: string; toEmail: string; toName: string | null; what: string; subject: string; status: string; note: string | null; at: string; clicks: number; lastClickedAt: string | null;
 };
 

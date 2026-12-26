@@ -7,6 +7,7 @@
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { MailError, statusProblem } from "./mail-outcome";
 
 const enc = new TextEncoder();
 
@@ -46,19 +47,49 @@ export function signV4(p: {
   return { ...rest, authorization: `AWS4-HMAC-SHA256 Credential=${p.accessKeyId}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` };
 }
 
+/**
+ * One signed request. Every failure says which kind it is (MailError): only a 4xx answer, or an
+ * error before the request leaves, means the mail service did not take it. A timeout, a dropped
+ * connection, a 5xx or an answer that can't be read means it may have (audit SEEDS-020).
+ */
 async function ses<T>(method: "GET" | "POST", path: string, body?: unknown, query = ""): Promise<T> {
-  const c = creds();
-  const host = `email.${c.region}.amazonaws.com`;
-  const raw = body === undefined ? "" : JSON.stringify(body);
-  const headers = signV4({ method, host, path, query, body: raw, region: c.region, service: "ses", accessKeyId: c.accessKeyId, secret: c.secret, now: new Date() });
-  const res = await fetch(`https://${host}${path}${query ? `?${query}` : ""}`, { method, headers, body: raw || undefined, signal: AbortSignal.timeout(10_000) });
-  const text = await res.text();
-  if (!res.ok) {
+  let url: string, headers: Record<string, string>, raw: string;
+  try {
+    const c = creds();
+    const host = `email.${c.region}.amazonaws.com`;
+    raw = body === undefined ? "" : JSON.stringify(body);
+    headers = signV4({ method, host, path, query, body: raw, region: c.region, service: "ses", accessKeyId: c.accessKeyId, secret: c.secret, now: new Date() });
+    url = `https://${host}${path}${query ? `?${query}` : ""}`;
+  } catch (e) {
+    // Nothing has left this server yet.
+    throw new MailError("not_configured", e instanceof Error ? e.message : "Email isn't configured");
+  }
+  const timedOut = (e: unknown) => e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+  let res: Response;
+  try {
+    res = await fetch(url, { method, headers, body: raw || undefined, signal: AbortSignal.timeout(10_000) });
+  } catch (e) {
+    throw timedOut(e) ? new MailError("timeout", "SES didn't answer within 10 seconds") : new MailError("connection", "The connection to SES failed");
+  }
+  const problem = statusProblem(res.status);
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (e) {
+    // The status line is already known. A refusal stays a refusal; anything else is not known.
+    if (problem === "refused") throw new MailError("refused", `SES ${res.status}`);
+    throw timedOut(e) ? new MailError("timeout", "SES didn't finish its answer within 10 seconds") : new MailError("connection", "The connection to SES failed while it was answering");
+  }
+  if (problem) {
     let msg = text.slice(0, 300);
     try { msg = (JSON.parse(text) as { message?: string }).message ?? msg; } catch { /* keep raw */ }
-    throw new Error(`SES ${res.status}: ${msg}`);
+    throw new MailError(problem, `SES ${res.status}: ${msg}`);
   }
-  return (text ? JSON.parse(text) : {}) as T;
+  try {
+    return (text ? JSON.parse(text) : {}) as T;
+  } catch {
+    throw new MailError("unreadable", "SES accepted the request but its answer couldn't be read");
+  }
 }
 
 export type SesMessage = {
@@ -88,6 +119,8 @@ export async function sesSend(m: SesMessage): Promise<{ messageId: string }> {
       },
     },
   });
+  // Accepted, but without the reference that proves it: not a failure, and not a recorded success either.
+  if (typeof r?.MessageId !== "string" || !r.MessageId) throw new MailError("unreadable", "SES accepted the request but gave no message id");
   return { messageId: r.MessageId };
 }
 

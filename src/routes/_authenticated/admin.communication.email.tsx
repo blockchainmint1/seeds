@@ -290,7 +290,7 @@ function CampaignDetail({ id }: { id: string }) {
     return said.text;
   });
   // Cut-off emails this tab holds no receipt for. The ones with a receipt are handled by the box above, never offered as "not sent".
-  const cutOff = c.people.filter((p) => p.cutOff && p.claimedAt && !accepted.some((l) => l.id === p.id)).map((p) => ({ id: p.id, toEmail: p.toEmail, toName: p.toName, claimedAt: p.claimedAt as string }));
+  const cutOff = c.people.filter((p) => p.cutOff && p.claimedAt && !accepted.some((l) => l.id === p.id)).map((p) => ({ id: p.id, toEmail: p.toEmail, toName: p.toName, claimedAt: p.claimedAt as string, note: p.note, unanswered: p.unanswered }));
   const resolveCutOff = (action: "record_sent" | "mark_interrupted", lines: ReviewedLine[]) => {
     const what = action === "record_sent"
       ? `Record ${lines.length} ${lines.length === 1 ? "email" : "emails"} as sent? Do this only if you know ${lines.length === 1 ? "it" : "they"} went out.`

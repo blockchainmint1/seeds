@@ -1,5 +1,6 @@
 /**
- * Emails cut off while sending: the admin decides, email by email (audit SEEDS-020).
+ * Emails whose outcome isn't known: cut off while sending, or handed to the mail service with no
+ * clear answer. The admin decides, email by email (audit SEEDS-020).
  *
  * Nothing is chosen for them. Each cut-off email is listed with its line reference and when it was
  * picked up, and the two actions apply to the ticked emails only. The action carries each email's
@@ -13,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { INTERRUPTED_AFTER_MINUTES, linesNamedIn, type ReviewedLine } from "@/lib/email-admin";
 import { when } from "./format";
 
-export type CutOffRow = { id: string; toEmail: string; toName: string | null; claimedAt: string };
+export type CutOffRow = { id: string; toEmail: string; toName: string | null; claimedAt: string; /** Why the outcome isn't known, when the sender recorded it. */ note?: string | null; unanswered?: boolean };
 
 export function CutOffRecovery({ rows, busy, onResolve, initialSelected = [] }: {
   rows: CutOffRow[];
@@ -37,14 +38,15 @@ export function CutOffRecovery({ rows, busy, onResolve, initialSelected = [] }: 
   const n = chosen.length;
   return (
     <div className="space-y-3" data-testid="cut-off-recovery">
-      <p>{rows.length} {rows.length === 1 ? "email was" : "emails were"} cut off while sending, more than {INTERRUPTED_AFTER_MINUTES} minutes ago. Seeds doesn't know whether {rows.length === 1 ? "it" : "they"} went out. Tick the ones you have an answer for, then choose.</p>
+      <p>Seeds doesn't know whether {rows.length === 1 ? "this email" : `these ${rows.length} emails`} went out. Either the mail service gave no clear answer, or sending was cut off more than {INTERRUPTED_AFTER_MINUTES} minutes ago. Until you decide, {rows.length === 1 ? "this person is" : "these people are"} in no new email. Check with the mail service, tick the ones you have an answer for, then choose.</p>
       <table className="w-full whitespace-nowrap text-sm">
-        <thead className="label-caps text-muted-foreground"><tr className="border-b border-border">{["", "To", "Line reference", "Picked up"].map((h) => <th key={h} scope="col" className="px-2 py-1 text-left font-normal">{h}</th>)}</tr></thead>
+        <thead className="label-caps text-muted-foreground"><tr className="border-b border-border">{["", "To", "What happened", "Line reference", "Picked up"].map((h) => <th key={h} scope="col" className="px-2 py-1 text-left font-normal">{h}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.id} className="border-b border-border/50 last:border-0">
               <td className="px-2 py-1"><input type="checkbox" aria-label={`Choose the email to ${r.toEmail}`} checked={picked.has(r.id)} disabled={busy} onChange={() => toggle(r.id)} /></td>
               <td className="px-2 py-1">{r.toEmail}{r.toName ? <span className="ml-2 text-xs text-muted-foreground">{r.toName}</span> : null}</td>
+              <td className="max-w-[16rem] whitespace-normal px-2 py-1 text-xs" data-testid="cut-off-reason">{r.unanswered && r.note ? r.note : "Cut off while sending."}</td>
               <td className="px-2 py-1 font-mono text-xs" data-testid="cut-off-reference">{r.id}</td>
               <td className="px-2 py-1 text-xs text-muted-foreground">{when(r.claimedAt)}</td>
             </tr>

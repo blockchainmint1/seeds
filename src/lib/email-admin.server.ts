@@ -10,6 +10,7 @@
  * didn't finish is recovered from the archive (recoverCampaign, and the same
  * sendCampaignBatch to carry on): nothing waits forever without an action.
  */
+import { mailOutcome, REFUSED_NOTE, unknownNote } from "./email/mail-outcome";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { SITE } from "./email/components";
 import { parseBody, personalize } from "./email/compose";
@@ -20,7 +21,7 @@ import { EMAIL_FROM, EMAIL_REPLY_TO } from "./email/send.server";
 import { sesConfigured, sesSend } from "./email/ses.server";
 import { isPlaceholderEmail } from "./key-signin/rules";
 import { isCoinAudience, coinEmailStatus } from "./coin-waitlist";
-import { campaignCounts, campaignRecovery, claimIsStale, DUPLICATE_NOTE, isNoticeOverlap, NOTICE_OVERLAP, outcomeStored, RECOVERY_NOTES, REPLACEMENT_CANCELLED_NOTE, restoreAnswer, REVIEWED_CHANGED, SEND_STOPPED, type BatchResult, type ConfirmResult, type Outcome, type ReviewedLine, type SaveResult, type RecoveryAction, audienceKind, isAccountAudience, BATCH_SIZE, cleanEmail, cleanSearch, draftProblem, MAX_RECIPIENTS, parseSubscriberLines, resubscribeReasonProblem, templateRows, uniquePeople, type Draft, type Person } from "./email-admin";
+import { campaignCounts, campaignRecovery, outcomeNotKnown, outcomeUnknown, SEND_UNANSWERED, DUPLICATE_NOTE, isNoticeOverlap, NOTICE_OVERLAP, outcomeStored, RECOVERY_NOTES, REPLACEMENT_CANCELLED_NOTE, restoreAnswer, REVIEWED_CHANGED, SEND_STOPPED, type BatchResult, type ConfirmResult, type Outcome, type ReviewedLine, type SaveResult, type RecoveryAction, audienceKind, isAccountAudience, BATCH_SIZE, cleanEmail, cleanSearch, draftProblem, MAX_RECIPIENTS, parseSubscriberLines, resubscribeReasonProblem, templateRows, uniquePeople, type Draft, type Person } from "./email-admin";
 
 async function db() {
   return (await import("@/integrations/supabase/client.server")).supabaseAdmin;
@@ -230,9 +231,11 @@ export async function sendCampaignBatch(campaignId: string): Promise<BatchResult
       throw new Error("Couldn't check who still needs this notice, so nothing was sent in this step. Open this email under Sent emails to carry on or cancel.");
     }
   }
-  const out: BatchResult = { sent: 0, failed: 0, skipped: 0, left: 0, unconfirmed: [], stopped: null };
+  const out: BatchResult = { sent: 0, failed: 0, skipped: 0, left: 0, unconfirmed: [], unanswered: 0, stopped: null };
   // Set when a result could not be saved: no further email in this step is sent while results can't be recorded.
   let unsaved = false;
+  // Set when the mail service gave no clear answer: no further email is handed to a service that isn't answering.
+  let unanswered = false;
   const settle = async (m: { id: string }, what: "failed" | "skipped", note: string) => {
     // Counted only once it is saved. Unsaved, the line stays in progress: nothing went out, and it shows as cut off later.
     if ((await recordOutcome(sb, m.id, { status: what, note })).stored) { out[what]++; return; }
@@ -249,7 +252,8 @@ export async function sendCampaignBatch(campaignId: string): Promise<BatchResult
       if (!s || s.status !== "subscribed") return settle(m, "skipped", "Unsubscribed before this was sent.");
       unsubscribeUrl = `${SITE}/api/public/email/unsubscribe?t=${encodeURIComponent(makeUnsubToken(linkSecret(), isCoinAudience(camp.audience) ? "coin" : "news", s.id))}`;
     }
-    let accepted: { messageId: string };
+    // Everything before the email is handed over: a failure here means nothing was sent.
+    let message: Parameters<typeof sesSend>[0];
     try {
       if (isCoinAudience(camp.audience)) {
         const { data: eligible, error: eligibilityError } = await sb.from("seeds_coin_waitlist").select("id")
@@ -259,11 +263,29 @@ export async function sendCampaignBatch(campaignId: string): Promise<BatchResult
       }
       const r = await renderTemplate("announcement", propsFor(camp, m.to_name, unsubscribeUrl));
       const html = camp.track_links ? trackLinks(r.html, linkSecret(), SITE, m.id, unsubscribeUrl ? [unsubscribeUrl] : []) : r.html;
-      accepted = await sesSend({ from: EMAIL_FROM, replyTo: EMAIL_REPLY_TO, to: m.to_email, subject: r.subject, html, text: r.text, ...(unsubscribeUrl ? { unsubscribeUrl } : {}) });
+      message = { from: EMAIL_FROM, replyTo: EMAIL_REPLY_TO, to: m.to_email, subject: r.subject, html, text: r.text, ...(unsubscribeUrl ? { unsubscribeUrl } : {}) };
     } catch (e) {
       // Never log the address: the history line id is enough to find it.
-      console.error("[email-admin] send failed", m.id, e instanceof Error ? e.message.replace(/[^\s@]+@[^\s@]+/g, "[address]") : "error");
-      return settle(m, "failed", "The mail service refused or didn't answer.");
+      console.error("[email-admin] email not prepared", { campaign: campaignId, line: m.id, error: e instanceof Error ? e.message.replace(/[^\s@]+@[^\s@]+/g, "[address]") : "error" });
+      return settle(m, "failed", "Couldn't be prepared for sending. Nothing was sent.");
+    }
+    // The hand-over. Three answers, not two (audit SEEDS-020, round 7): accepted; refused, which is a
+    // failure; or no clear answer, which is neither. A timeout after the mail service took the email looks
+    // exactly like one before it did, so such a line is never stored as failed: it keeps its member, is
+    // offered in no new email, and waits for an admin to say what happened.
+    let accepted: { messageId: string };
+    try {
+      accepted = await sesSend(message);
+    } catch (e) {
+      const known = mailOutcome(e);
+      console.error("[email-admin] send not accepted", { campaign: campaignId, line: m.id, outcome: known.outcome, problem: known.problem, error: e instanceof Error ? e.message.replace(/[^\s@]+@[^\s@]+/g, "[address]") : "error" });
+      if (known.outcome === "refused") return settle(m, "failed", REFUSED_NOTE);
+      out.unanswered++;
+      unanswered = true;
+      // If this mark can't be saved the line is still "sending", and shows as cut off 15 minutes after it was picked up.
+      const marked = await sb.rpc("mark_email_outcome_unknown", { _line: m.id, _note: unknownNote(known.problem) });
+      if (marked.error || !marked.data) console.error("[email-admin] NO CLEAR ANSWER FROM THE MAIL SERVICE, and that couldn't be recorded; the line stays in progress", { campaign: campaignId, line: m.id });
+      return;
     }
     // The mail service has accepted this email. It counts as sent only once that is saved (audit SEEDS-020).
     // If it can't be saved, the page is told so with a signed receipt, the line stays "in progress" (so this
@@ -279,9 +301,9 @@ export async function sendCampaignBatch(campaignId: string): Promise<BatchResult
     console.error("[email-admin] ACCEPTED BY THE MAIL SERVICE BUT NOT RECORDED", { campaign: campaignId, line: m.id, reference: accepted.messageId });
   };
   let next = 0;
-  for (; next < rows.length && !unsaved; next += 8) await Promise.all(rows.slice(next, next + 8).map(one));
-  if (unsaved) {
-    out.stopped = SEND_STOPPED;
+  for (; next < rows.length && !unsaved && !unanswered; next += 8) await Promise.all(rows.slice(next, next + 8).map(one));
+  if (unsaved || unanswered) {
+    out.stopped = unsaved ? SEND_STOPPED : SEND_UNANSWERED;
     // Lines of this step that were never tried go back to waiting, if that can be saved.
     const untried = rows.slice(next).map((r) => r.id);
     if (untried.length) await sb.from("email_messages").update({ status: "queued" }).in("id", untried).eq("status", "sending").select("id");
@@ -387,11 +409,12 @@ export async function sendTest(d: Draft, kind: "class" | "news", admin: { userId
   await deliver(admin.email, "announcement", propsFor({ ...draftRow(d, kind), audience: coinUpdates ? "coin_waitlist" : account ? "pin_reset" : "" }, admin.name), { subjectPrefix: "[Test] ", userId: admin.userId, sentBy: admin.userId });
 }
 
-export type MessageRow = { /** A line picked up 15 or more minutes ago that never finished. */ cutOff: boolean; /** When this line was last picked up for sending, exactly as stored. */ claimedAt: string | null; id: string; toEmail: string; toName: string | null; what: string; subject: string; status: string; note: string | null; at: string; clicks: number; lastClickedAt: string | null; campaignId: string | null };
-type RawMessage = { claimed_at: string | null; id: string; to_email: string; to_name: string | null; template: string; subject: string; status: string; note: string | null; created_at: string; sent_at: string | null; click_count: number; last_clicked_at: string | null; campaign_id: string | null };
-const MSG_COLS = "id, to_email, to_name, template, subject, status, note, created_at, sent_at, click_count, last_clicked_at, campaign_id, claimed_at";
+export type MessageRow = { /** A line picked up 15 or more minutes ago that never finished. */ /** Outcome not known and nothing still working on it: an admin can settle it. */ cutOff: boolean; /** The mail service gave no clear answer. */ unanswered: boolean; /** When this line was last picked up for sending, exactly as stored. */ claimedAt: string | null; id: string; toEmail: string; toName: string | null; what: string; subject: string; status: string; note: string | null; at: string; clicks: number; lastClickedAt: string | null; campaignId: string | null };
+type RawMessage = { claimed_at: string | null; outcome_unknown_at: string | null; id: string; to_email: string; to_name: string | null; template: string; subject: string; status: string; note: string | null; created_at: string; sent_at: string | null; click_count: number; last_clicked_at: string | null; campaign_id: string | null };
+const MSG_COLS = "id, to_email, to_name, template, subject, status, note, created_at, sent_at, click_count, last_clicked_at, campaign_id, claimed_at, outcome_unknown_at";
 const toRow = (m: RawMessage): MessageRow => ({
-  cutOff: m.status === "sending" && claimIsStale(m.claimed_at),
+  cutOff: outcomeNotKnown(m),
+  unanswered: m.status === "sending" && outcomeUnknown(m),
   claimedAt: m.claimed_at,
   id: m.id, toEmail: m.to_email, toName: m.to_name, subject: m.subject, status: m.status, note: m.note,
   what: m.template in TEMPLATES ? TEMPLATES[m.template as TemplateName].label : m.template === "ignite-message" ? "To the Moon: message from Seeds" : "Email from Seeds",

@@ -1,9 +1,14 @@
+## Eighth audit round on the launch branch (Dec 26)
+- [x] SEEDS-020, unclear answer from the mail service: a timeout, dropped connection, server error or unreadable answer is no longer stored as a failure. The email stays unresolved, is in no new send, and an admin records it as sent or marks it as not sent (migration 0292).
+- [x] The auditor's three-member experiment passes on the real mail client against a local sink: one sent, one failed, one unresolved; three unique acceptances after the retry.
+- [ ] Still staging only: the same exercise in a signed-in session with staging mail capture. Migrations 0288 to 0292 must be applied before this version starts.
+
 ## Seventh audit round on the launch branch (Dec 26)
 - [x] SEEDS-020, recovery: an action changes only the emails the admin ticked, as they were shown (migration 0291). If any changed meanwhile, nothing changes.
 - [x] SEEDS-020, late confirmation: the database reconciles the original and a newer send in one step, and the page reports what is actually stored.
 - [x] SEEDS-020, closed tab: cut-off emails show the line reference the server log prints; pasted log lines tick the matching emails.
 - [x] SEEDS-020, labels: "Didn't send" counts confirmed failures only. Emails being sent now and cut-off emails have their own column.
-- [ ] Still staging only: the archive and recovery list in a signed-in browser, and the outage rehearsal in a mail sandbox. Migrations 0288 to 0291 must be applied before this version starts.
+- [ ] Still staging only: the archive and recovery list in a signed-in browser, and the outage rehearsal in a mail sandbox.
 
 ## Sixth audit round on the launch branch (Dec 26)
 - [x] SEEDS-019: one send owns each member of a PIN notice (migration 0290). A second overlapping send is refused before it exists, so two sends can't skip everyone.

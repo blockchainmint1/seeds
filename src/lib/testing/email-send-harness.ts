@@ -8,7 +8,57 @@
  */
 import { spawnSync } from "node:child_process";
 
-const SCRIPT = (body: string) => `
+export type EmailCaseOptions = {
+  /**
+   * Use the real mail client (ses.server.ts: request builder, signing, its 10-second limit) against a
+   * mail sink on this machine. Only the transport is redirected. In the script: sink.accepted (addresses
+   * the sink took), sink.plan(address, "ok" | "refuse" | "accept-then-wait" | "wait" | "garbage" | "no-id" | "error-503"),
+   * and sink.dropAnswerFor (addresses whose answer is lost on the way back, after the sink took the email).
+   */
+  realMail?: boolean;
+};
+
+const MOCK_MAIL = `
+  mock.module("./src/lib/email/ses.server.ts", () => ({ sesConfigured: () => true, sesSend: async ({ to }) => {
+    mail.inFlight++;
+    if (mail.gate) await mail.gate;
+    if (mail.sent.length >= mail.dieAfter) throw new Error("process stopped");
+    if (mail.failFor.has(to)) throw new MailError("refused", "SES 400: refused");
+    if (mail.deafFor.has(to)) throw new MailError("timeout", "SES didn't answer within 10 seconds");
+    mail.sent.push(to);
+    if (mail.lateFor.has(to)) throw new MailError("timeout", "SES didn't answer within 10 seconds");
+    return { messageId: "ses-" + mail.sent.length };
+  } }));
+`;
+/** The real client, with only the transport pointed at a sink on 127.0.0.1. The client's own time limit and error handling run unchanged. */
+const REAL_MAIL = `
+  process.env.AWS_SES_ACCESS_KEY_ID = "AKIATESTONLY"; process.env.AWS_SES_SECRET_ACCESS_KEY = "test-only"; process.env.AWS_SES_REGION = "us-east-1";
+  const sink = { accepted: [], plans: new Map(), dropAnswerFor: new Set(), requests: 0, plan(address, what) { this.plans.set(address, what); } };
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 60, async fetch(req) {
+    sink.requests++;
+    const to = (await req.json()).Destination.ToAddresses[0];
+    const what = sink.plans.get(to) ?? "ok";
+    const ok = () => Response.json({ MessageId: "sink-" + sink.accepted.length });
+    if (what === "refuse") return Response.json({ message: "Address is on the suppression list" }, { status: 400 });
+    if (what === "error-503") return Response.json({ message: "Service unavailable" }, { status: 503 });
+    if (what === "wait") { await new Promise((r) => setTimeout(r, 12_000)); return Response.json({ message: "too late" }, { status: 400 }); }
+    sink.accepted.push(to);
+    if (what === "accept-then-wait") { await new Promise((r) => setTimeout(r, 12_000)); return ok(); }
+    if (what === "garbage") return new Response("<html>gateway</html>", { status: 200 });
+    if (what === "no-id") return Response.json({});
+    return ok();
+  } });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith("https://email.us-east-1.amazonaws.com/")) return realFetch(url, init);
+    const res = await realFetch("http://127.0.0.1:" + server.port + new URL(String(url)).pathname, init);
+    const to = init && init.body ? JSON.parse(init.body).Destination?.ToAddresses?.[0] : null;
+    if (sink.dropAnswerFor.has(to)) throw new TypeError("The socket connection was closed unexpectedly");
+    return res;
+  };
+  mail.sent = sink.accepted;
+`;
+const SCRIPT = (body: string, options: EmailCaseOptions) => `
   import { mock } from "bun:test";
   const { fakeDb, fakeClient } = await import("./src/lib/testing/fake-data-api.ts");
   const BATCH = "00000000-0000-4000-8000-000000000001";
@@ -16,10 +66,12 @@ const SCRIPT = (body: string) => `
     approval_pin_reset_members: [], approval_pins: [], email_campaigns: [], email_messages: [], email_link_clicks: [], profiles: [] }, 1000);
   db.users = {};
   // The mail sender is a counter. hold(): every send waits until release() is called, as a slow mail service would.
-  const mail = { sent: [], failFor: new Set(), dieAfter: Infinity, inFlight: 0, gate: null, open: null,
+  const { MailError } = await import("./src/lib/email/mail-outcome.ts");
+  // failFor: refused by the mail service. lateFor: accepted, then no answer in time. deafFor: no answer, and never accepted.
+  const mail = { sent: [], failFor: new Set(), lateFor: new Set(), deafFor: new Set(), dieAfter: Infinity, inFlight: 0, gate: null, open: null,
     hold() { this.gate = new Promise((r) => { this.open = r; }); }, release() { this.open?.(); this.gate = null; } };
   const MINUTE = 60_000;
-  let saves = 0, failSave = null, restores = 0, failRestore = null;
+  let saves = 0, failSave = null, restores = 0, failRestore = null, failMark = null;
   db.rpc = (name, args) => {
     if (name === "prepare_email_campaign") {
       saves++;
@@ -35,7 +87,7 @@ const SCRIPT = (body: string) => `
       }
       const id = "c" + String(db.tables.email_campaigns.length + 1).padStart(4, "0");
       db.tables.email_campaigns.push({ id, created_at: new Date().toISOString(), ...args._campaign });
-      args._people.forEach((p, i) => db.tables.email_messages.push({ id: id + "-" + String(i).padStart(6, "0"), campaign_id: id, status: "queued", claimed_at: null, notice_key: notice, ses_message_id: null, template: "announcement", note: null, sent_at: null, click_count: 0, last_clicked_at: null, created_at: new Date().toISOString(), ...p }));
+      args._people.forEach((p, i) => db.tables.email_messages.push({ id: id + "-" + String(i).padStart(6, "0"), campaign_id: id, status: "queued", claimed_at: null, outcome_unknown_at: null, notice_key: notice, ses_message_id: null, template: "announcement", note: null, sent_at: null, click_count: 0, last_clicked_at: null, created_at: new Date().toISOString(), ...p }));
       return { data: id, error: null };
     }
     if (name === "claim_email_batch") {
@@ -43,10 +95,17 @@ const SCRIPT = (body: string) => `
       for (const r of rows) { r.status = "sending"; r.claimed_at = new Date().toISOString(); }
       return { data: rows.map((r) => ({ ...r })), error: null };
     }
+    if (name === "mark_email_outcome_unknown") {
+      // As migration 0292.
+      if (failMark && failMark()) return { data: null, error: { message: "simulated outage" } };
+      const rows = db.tables.email_messages.filter((m) => m.id === args._line && m.status === "sending");
+      for (const r of rows) { r.outcome_unknown_at = new Date().toISOString(); r.note = args._note; }
+      return { data: rows.length, error: null };
+    }
     if (name === "resolve_reviewed_email_sends") {
-      // As migration 0291: exactly the reviewed lines, each still "sending" with the pick-up time the admin saw and 15 or more minutes old; all of them or none.
+      // As migrations 0291 and 0292: exactly the reviewed lines, each still "sending" with the pick-up time the admin saw, and either 15 or more minutes old or left without a clear answer; all of them or none.
       const want = new Map(args._lines.map((l) => [l.id, l.claimed_at]));
-      const rows = db.tables.email_messages.filter((m) => want.has(m.id) && m.campaign_id === args._campaign && m.status === "sending" && m.claimed_at === want.get(m.id) && Date.parse(m.claimed_at) <= Date.now() - 15 * MINUTE);
+      const rows = db.tables.email_messages.filter((m) => want.has(m.id) && m.campaign_id === args._campaign && m.status === "sending" && m.claimed_at === want.get(m.id) && (Date.parse(m.claimed_at) <= Date.now() - 15 * MINUTE || (m.outcome_unknown_at && Date.parse(m.outcome_unknown_at) >= Date.parse(m.claimed_at))));
       if (rows.length !== want.size) return { data: null, error: { message: "Reviewed emails changed: " + rows.length + " of " + want.size + " are still cut off as reviewed" } };
       for (const r of rows) { r.status = args._outcome; r.note = args._note; r.sent_at = args._outcome === "sent" ? r.claimed_at : null; }
       return { data: rows.length, error: null };
@@ -80,13 +139,7 @@ const SCRIPT = (body: string) => `
     throw new Error("unexpected rpc " + name);
   };
   mock.module("@/integrations/supabase/client.server", () => ({ supabaseAdmin: fakeClient(db) }));
-  mock.module("./src/lib/email/ses.server.ts", () => ({ sesConfigured: () => true, sesSend: async ({ to }) => {
-    mail.inFlight++;
-    if (mail.gate) await mail.gate;
-    if (mail.sent.length >= mail.dieAfter) throw new Error("process stopped");
-    if (mail.failFor.has(to)) throw new Error("refused");
-    mail.sent.push(to); return { messageId: "ses-" + mail.sent.length };
-  } }));
+${options.realMail ? REAL_MAIL : MOCK_MAIL}
   const { pinNoticeFor } = await import("./src/lib/approval-pin/team-reset.server.ts");
   process.env.EMAIL_LINK_SECRET = "test-only-secret";
   const { createCampaign, sendCampaignBatch, campaignDetail, recoverCampaign, confirmAccepted } = await import("./src/lib/email-admin.server.ts");
@@ -115,10 +168,11 @@ const SCRIPT = (body: string) => `
   const logs = [];
   console.error = (...a) => { logs.push(a.map((x) => typeof x === "string" ? x : JSON.stringify(x)).join(" ")); }; console.info = () => {};
   ${body}
+  ${options.realMail ? "server.stop(true);" : ""}
 `;
 
-export function runEmailCase(body: string): { stderr: string; exitCode: number | null } {
-  const r = spawnSync("bun", ["-e", SCRIPT(body)], { encoding: "utf8", timeout: 170_000 });
+export function runEmailCase(body: string, options: EmailCaseOptions = {}): { stderr: string; exitCode: number | null } {
+  const r = spawnSync("bun", ["-e", SCRIPT(body, options)], { encoding: "utf8", timeout: 170_000 });
   return { stderr: r.stderr ?? "", exitCode: r.status };
 }
 /** Each case starts its own process, and the large ones take a few seconds on a busy machine. */

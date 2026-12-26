@@ -70,6 +70,7 @@ suite("a send and its list are saved in one transaction on real PostgreSQL (SEED
     await sql!.unsafe(readFileSync("drizzle/migrations/0290_email_notice_owner.sql", "utf8"));
     backfilled = (await sql!.unsafe("SELECT m.user_id, m.status, m.notice_key, (m.campaign_id = $1) AS first FROM public.email_messages m WHERE m.campaign_id IN ($1, $2) ORDER BY m.user_id, m.created_at", [first, second])).map((r) => ({ ...r }));
     await sql!.unsafe(readFileSync("drizzle/migrations/0291_email_recovery_reviewed.sql", "utf8"));
+    await sql!.unsafe(readFileSync("drizzle/migrations/0292_email_outcome_unknown.sql", "utf8"));
   });
   for (const n of [1, 500, 501, 1001]) {
     test(`${n} recipients: one send and ${n} waiting lines`, async () => {
@@ -190,7 +191,7 @@ suite("a line is called cut off 15 minutes after its own pick-up, never by the a
 
   test("only the server role may run either function", async () => {
     const can = (role: string, fn: string) => sql!.unsafe("SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok", [role, fn]).then((r) => r[0]!.ok as boolean);
-    for (const fn of ["public.claim_email_batch(uuid, integer)", "public.resolve_reviewed_email_sends(uuid, jsonb, text, text)", "public.restore_accepted_email(uuid, text, text, text, text)", "public.email_campaign_stats(uuid[])"]) {
+    for (const fn of ["public.claim_email_batch(uuid, integer)", "public.mark_email_outcome_unknown(uuid, text)", "public.resolve_reviewed_email_sends(uuid, jsonb, text, text)", "public.restore_accepted_email(uuid, text, text, text, text)", "public.email_campaign_stats(uuid[])"]) {
       expect([await can("service_role", fn), await can("authenticated", fn), await can("anon", fn)]).toEqual([true, false, false]);
     }
   });
@@ -495,6 +496,55 @@ suite("the summary tells failures from emails that aren't settled (SEEDS-020, mi
   test("the columns the earlier version reads are still there, in the same order", async () => {
     const [row] = await sql!.unsafe("SELECT pg_get_function_result('public.email_campaign_stats(uuid[])'::regprocedure) AS r");
     expect(row!.r).toBe("TABLE(campaign_id uuid, total bigint, sent bigint, failed bigint, waiting bigint, interrupted bigint, skipped bigint, clicks bigint, clickers bigint, in_progress bigint)");
+  });
+});
+
+suite("no clear answer from the mail service is not a failure (SEEDS-020, migration 0292)", () => {
+  const UNKNOWN = "The mail service didn't answer in time. It may have gone out.";
+  const mark = (line: string) => sql!.unsafe("SELECT public.mark_email_outcome_unknown($1, $2) AS n", [line, UNKNOWN]).then((r) => r[0]!.n as number);
+  const stats = (id: string) => sql!.unsafe("SELECT sent::int, failed::int, waiting::int, interrupted::int, in_progress::int FROM public.email_campaign_stats(ARRAY[$1]::uuid[])", [id]).then((r) => ({ ...r[0]! }));
+  test("the mark is set on a line being sent, by the database clock, and on nothing else", async () => {
+    await reset();
+    const id = await prepare(members(3), notice);
+    const [a] = await claim(id, 1);
+    expect(await mark(a!.id as string)).toBe(1);
+    const [line] = await sql!.unsafe("SELECT status, note, outcome_unknown_at >= claimed_at AS after_pickup, abs(extract(epoch FROM clock_timestamp() - outcome_unknown_at)) < 30 AS now FROM public.email_messages WHERE id = $1", [a!.id]);
+    expect({ ...line }).toEqual({ status: "sending", note: UNKNOWN, after_pickup: true, now: true });
+    const [waiting] = await sql!.unsafe("SELECT id FROM public.email_messages WHERE campaign_id = $1 AND status = 'queued' LIMIT 1", [id]);
+    expect([await mark(waiting!.id as string), await mark("00000000-0000-4000-8000-0000000000ff")]).toEqual([0, 0]);
+    // The line keeps its member: no new send can include them, and the summary shows it as not settled at once.
+    await expect(prepare(members(1), notice)).rejects.toThrow(/email_messages_one_live_notice/);
+    expect(await stats(id)).toEqual({ sent: 0, failed: 0, waiting: 2, interrupted: 1, in_progress: 0 });
+  });
+  test("it can be settled at once, either way, and only as reviewed; a line with no mark still waits 15 minutes", async () => {
+    await reset();
+    const id = await prepare(people(3));
+    const [a, b, c] = await claim(id, 3);
+    await mark(a!.id as string); await mark(b!.id as string);
+    const shown = await sendingNow(id);
+    const of = (line: { id: unknown }) => shown.filter((l) => l.id === line.id);
+    await expect(resolve(id, shown)).rejects.toThrow(/2 of 3/);          // the third has no mark and is seconds old
+    expect(await byStatus(id)).toEqual({ sending: 3 });
+    expect(await resolve(id, of(a!), "sent", "Cut off while sending. Recorded as sent by an admin.")).toBe(1);
+    expect(await resolve(id, of(b!))).toBe(1);
+    await expect(resolve(id, of(c!))).rejects.toThrow(CHANGED);
+    expect([await byStatus(id), await stats(id)]).toEqual([{ sent: 1, failed: 1, sending: 1 }, { sent: 1, failed: 1, waiting: 0, interrupted: 0, in_progress: 1 }]);
+  });
+  test("a line picked up again after an old mark is being sent, not unknown", async () => {
+    await reset();
+    const id = await prepare(people(1));
+    const [a] = await claim(id, 1);
+    await mark(a!.id as string);
+    await sql!.unsafe("UPDATE public.email_messages SET status = 'queued' WHERE id = $1", [a!.id]);
+    await claim(id, 1);
+    expect(await stats(id)).toEqual({ sent: 0, failed: 0, waiting: 0, interrupted: 0, in_progress: 1 });
+    await expect(resolve(id, await sendingNow(id))).rejects.toThrow(CHANGED);
+  });
+  test("migrations 0291 and 0292 leave the earlier columns and privileges as they were", async () => {
+    const [row] = await sql!.unsafe("SELECT pg_get_function_result('public.email_campaign_stats(uuid[])'::regprocedure) AS r");
+    expect(row!.r).toBe("TABLE(campaign_id uuid, total bigint, sent bigint, failed bigint, waiting bigint, interrupted bigint, skipped bigint, clicks bigint, clickers bigint, in_progress bigint)");
+    const can = (role: string, fn: string) => sql!.unsafe("SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok", [role, fn]).then((r) => r[0]!.ok as boolean);
+    for (const fn of ["public.resolve_reviewed_email_sends(uuid, jsonb, text, text)", "public.email_campaign_stats(uuid[])"]) expect([await can("service_role", fn), await can("authenticated", fn), await can("anon", fn)]).toEqual([true, false, false]);
   });
 });
 

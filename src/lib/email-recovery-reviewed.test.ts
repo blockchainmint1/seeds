@@ -290,12 +290,12 @@ describe("4. A failure, an email being sent now and a cut-off email are shown as
   });
   test("the line under a send's title: failures are confirmed failures only", () => {
     const counts = { total: 10, sent: 5, failed: 1, skipped: 0, waiting: 0, sending: 4 };
-    expect(countsLine(counts, { waiting: 0, interrupted: 1, inProgress: 3 })).toBe("10 on this email: 5 sent, 1 didn't send, 0 left out or cancelled, 0 waiting, 3 being sent now, 1 cut off (outcome not known).");
+    expect(countsLine(counts, { waiting: 0, interrupted: 1, inProgress: 3 })).toBe("10 on this email: 5 sent, 1 didn't send, 0 left out or cancelled, 0 waiting, 3 being sent now, 1 with outcome not known.");
     expect(countsLine({ ...counts, sent: 9, sending: 0 }, { waiting: 0, interrupted: 0, inProgress: 0 })).toBe("10 on this email: 9 sent, 1 didn't send, 0 left out or cancelled, 0 waiting.");
   });
   test("the list of sends: its own column for what isn't settled", () => {
     expect(unsettledLabel({ interrupted: 0, inProgress: 2 })).toBe("2 being sent now");
-    expect(unsettledLabel({ interrupted: 1, inProgress: 2 })).toBe("2 being sent now · 1 cut off");
+    expect(unsettledLabel({ interrupted: 1, inProgress: 2 })).toBe("2 being sent now · 1 outcome not known");
     expect(unsettledLabel({ interrupted: 0, inProgress: 0 })).toBe("—");
     const page = readFileSync("src/routes/_authenticated/admin.communication.email.tsx", "utf8");
     expect(page).toContain('"Sent", "Didn\'t send", "Waiting", "Not settled", "Clicks"');
@@ -320,7 +320,7 @@ describe("4. A failure, an email being sent now and a cut-off email are shown as
   });
   test("the recovery list says the outcome isn't known and what each choice means", () => {
     const html = renderToStaticMarkup(createElement(CutOffRecovery, { busy: false, onResolve() {}, rows: [{ id: "0b0e7a52-1f4c-4f8e-9d3a-000000000001", toEmail: "one@members.test", toName: null, claimedAt: "2026-12-26T10:00:00.000Z" }] }));
-    for (const words of ["Seeds doesn&#x27;t know whether it went out", "0b0e7a52-1f4c-4f8e-9d3a-000000000001", "Only the ticked emails change, and only if they are still as shown here", "ACCEPTED BY THE MAIL SERVICE BUT NOT RECORDED"]) expect(html).toContain(words);
+    for (const words of ["Seeds doesn&#x27;t know whether this email went out", "0b0e7a52-1f4c-4f8e-9d3a-000000000001", "Only the ticked emails change, and only if they are still as shown here", "ACCEPTED BY THE MAIL SERVICE BUT NOT RECORDED"]) expect(html).toContain(words);
   });
   test("the summary numbers come from the database with the same 15-minute line (migration 0291)", () => {
     const sql = readFileSync("drizzle/migrations/0291_email_recovery_reviewed.sql", "utf8");

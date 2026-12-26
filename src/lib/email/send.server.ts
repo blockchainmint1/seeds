@@ -8,6 +8,7 @@
  *   weekly             only if profiles.email_weekly_update; carries one-click unsubscribe
  *   security           always (account changes can't be opted out of)
  */
+import { mailOutcome, REFUSED_NOTE, unknownNote } from "./mail-outcome";
 import { SITE } from "./components";
 import { makeUnsubToken } from "./links";
 import { TEMPLATES, renderTemplate, type TemplateName, type TemplateProps } from "./registry";
@@ -81,7 +82,9 @@ export async function deliver<K extends TemplateName>(to: string, name: K, props
     await logEmail({ to, template: name, subject, status: "sent", messageId: sent.messageId, opts });
     return sent;
   } catch (err) {
-    await logEmail({ to, template: name, subject, status: "failed", note: "The mail service refused or didn't answer.", opts });
+    // One-off emails are not offered again from this history, so the line stays "failed"; the note says which kind it was.
+    const known = mailOutcome(err);
+    await logEmail({ to, template: name, subject, status: "failed", note: known.outcome === "refused" ? REFUSED_NOTE : unknownNote(known.problem), opts });
     throw err;
   }
 }
