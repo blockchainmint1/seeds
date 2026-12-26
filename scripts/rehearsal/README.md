@@ -19,6 +19,14 @@ account or the server's own settings. Those need the rehearsal on the server (se
 
 ## Run it
 
+All of it, from an empty folder, in about 20 minutes:
+
+```bash
+REHEARSAL_DIR=/tmp/seeds-rehearsal scripts/rehearsal/run-all.sh <toolkit checkout> <checkout of main> <checkout of the release>
+```
+
+The output is kept in `$REHEARSAL_DIR/report.txt`. Or step by step:
+
 ```bash
 export REHEARSAL_DIR=/tmp/seeds-rehearsal
 scripts/rehearsal/setup.sh <toolkit checkout> <checkout of main> <checkout of the release>
